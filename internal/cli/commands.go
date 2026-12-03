@@ -54,6 +54,7 @@ func isBoolFlag(f *flag.Flag) bool {
 // an explicit value (--flag=false) on any bool flag named in strictBools.
 // "-h"/"--help" asks for the command's help (see helpRequest).
 func parseArgs(fs *flag.FlagSet, args []string, strictBools ...string) error {
+	formatFlags(fs)
 	if flagSpy != nil {
 		return flagSpy(fs)
 	}
@@ -103,15 +104,35 @@ func parseArgs(fs *flag.FlagSet, args []string, strictBools ...string) error {
 		}
 		pos = append(pos, a)
 	}
+	var leadingOuts int
+	if active != nil {
+		leadingOuts = len(active.outPaths)
+	}
 	err := fs.Parse(append(append(flags, "--"), pos...))
 	if help || errors.Is(err, flag.ErrHelp) {
 		if f := fs.Lookup("json"); f != nil && f.Value.String() == "true" {
 			asJSON = true // help's own --json
 		}
+		if active != nil {
+			if err := active.prepareOut(active.outPaths[:leadingOuts]); err != nil {
+				return err
+			}
+			// Command help takes precedence over errors in its own flags.
+			_ = active.prepareOut(active.outPaths[leadingOuts:])
+		}
 		return &helpRequest{fs.Name(), asJSON}
 	}
 	if err != nil {
 		return flagError(fs, err)
+	}
+	if active != nil {
+		if err := active.checkFormat(fs.Name()); err != nil {
+			return err
+		}
+		if err := active.prepareOut(active.outPaths); err != nil {
+			return err
+		}
+		return active.applyAccount()
 	}
 	return nil
 }
@@ -144,8 +165,20 @@ func checkLimit(name string, v int) error {
 	return nil
 }
 
-// openDB opens LINE's database; tests swap in a synthetic one.
-var openDB = line.Open
+// Pick the active account at command time, including after login or logout.
+var openDB = func(notify func(string), mayStart bool) (*line.DB, error) {
+	return line.SelectProvider().OpenDB(notify, mayStart)
+}
+
+// historyIsNative and fetchOpenChat are (*line.DB).IsNative and
+// line.FetchOpenChat; tests swap them.
+var (
+	historyIsNative = (*line.DB).IsNative
+	fetchOpenChat   = line.FetchOpenChat
+)
+
+// errFetchFirst stops a read to fetch a native login's open chat first.
+var errFetchFirst = errors.New("fetch the open chat first")
 
 // rerunnable lists commands without side effects, which withReader may run
 // again when LINE checkpointed the database while they read it. Any command
@@ -154,20 +187,29 @@ var rerunnable = map[string]bool{"chats": true, "contacts": true, "members": tru
 
 func (rc *runCtx) withReader(fn func(*line.Reader) error) error {
 	var err error
+	open := func() (*line.DB, error) { return openDB(rc.notify, !rc.offline && !rc.caughtUp) }
 	for attempt := 0; attempt < 2; attempt++ {
 		var db *line.DB
-		db, err = openDB(rc.notify, !rc.offline)
+		db, err = open()
 		if err != nil {
 			return err
 		}
-		if attempt == 0 {
+		rc.savedHistory = historyIsNative(db)
+		if rc.savedHistory {
+			open = db.Reopen
+		} else if attempt == 0 {
 			rc.noteLineStopped()
 		}
 		err = fn(line.NewReader(db))
-		changed := attempt == 0 && rerunnable[rc.cmd] && db.Changed()
+		changed := rerunnable[rc.cmd] && db.Changed()
 		db.Close()
-		if changed {
+		if changed && attempt == 0 {
 			continue
+		}
+		if changed && err == nil {
+			// Read twice and changed both times: no result is better than
+			// one that may mix two versions.
+			return line.ChangedWhileRead()
 		}
 		if le, ok := line.AsError(err); !ok || le.Code != line.ErrDBUnreadable || le.SchemaChanged() {
 			return err
@@ -226,13 +268,14 @@ func (rc *runCtx) chats(args []string) int {
 	if err := checkLimit("--limit", *limit); err != nil {
 		return rc.fail(err)
 	}
-	var res []line.ChatSummary
-	err := rc.withReader(func(r *line.Reader) (e error) {
-		res, e = r.ListChats(line.ChatsOptions{Query: positional(fs), ChatType: *typ, Limit: *limit})
-		return
-	})
+	res, err := readRows(rc, func(r *line.Reader) ([]line.ChatSummary, error) {
+		return r.ListChats(line.ChatsOptions{Query: positional(fs), ChatType: *typ, Limit: *limit})
+	}, func(c *line.ChatSummary, a string) { c.Account = a })
 	if err != nil {
 		return rc.fail(err)
+	}
+	if rc.allAccounts() {
+		res = mergeByTime(res, func(c line.ChatSummary) int64 { return c.LastMessageMs }, false, line.EffectiveLimit(*limit, line.DefaultChatsLimit))
 	}
 	rc.noteLimit(len(res), line.EffectiveLimit(*limit, line.DefaultChatsLimit), "raise --limit (max 5000) or add a query")
 	return rc.emitChats(res)
@@ -248,13 +291,27 @@ func (rc *runCtx) contacts(args []string) int {
 	if err := checkLimit("--limit", *limit); err != nil {
 		return rc.fail(err)
 	}
-	var res *line.ContactList
-	err := rc.withReader(func(r *line.Reader) (e error) {
-		res, e = r.ListContacts(line.ContactsOptions{Query: positional(fs), Limit: *limit, IncludeMembers: *members})
-		return
+	lists, err := readRows(rc, func(r *line.Reader) ([]*line.ContactList, error) {
+		l, e := r.ListContacts(line.ContactsOptions{Query: positional(fs), Limit: *limit, IncludeMembers: *members})
+		return []*line.ContactList{l}, e
+	}, func(l **line.ContactList, a string) {
+		for i := range (*l).Contacts {
+			(*l).Contacts[i].Account = a
+		}
 	})
 	if err != nil {
 		return rc.fail(err)
+	}
+	res := lists[0]
+	if rc.allAccounts() {
+		res = &line.ContactList{Contacts: []line.ContactSummary{}}
+		for _, l := range lists {
+			res.Contacts = append(res.Contacts, l.Contacts...)
+			res.MoreMembers += l.MoreMembers
+		}
+		if n := line.EffectiveLimit(*limit, line.DefaultContactsLimit); len(res.Contacts) > n {
+			res.Contacts = res.Contacts[:n]
+		}
 	}
 	rc.noteLimit(len(res.Contacts), line.EffectiveLimit(*limit, line.DefaultContactsLimit), "raise --limit (max 5000) or add a query")
 	if n := res.MoreMembers; n > 0 && *members {
@@ -273,6 +330,12 @@ func parseRange(since, until string) (int64, int64, error) {
 	ut, err := parseTime(until, true)
 	if err != nil {
 		return 0, 0, err
+	}
+	// 0 means no bound, so an --until at or before the Unix epoch would
+	// bound nothing; LINE has nothing from then. A --since there is no
+	// bound anyway.
+	if strings.TrimSpace(until) != "" && ut <= 0 {
+		return 0, 0, invalid("invalid time: " + until + " (--until must be after 1970-01-01T00:00:00Z)")
 	}
 	if st != 0 && ut != 0 && st > ut {
 		return 0, 0, invalid("--since is later than --until")
@@ -315,8 +378,10 @@ func (rc *runCtx) watch(args []string) int {
 	}
 	rc.startWatch()
 	code, seen := 0, 0
-	var watchErr error
+	var follow func() error
+	var source line.Provider
 	err := rc.withReader(func(r *line.Reader) error {
+		source = r.Provider()
 		opt := line.WatchOptions{IncludeOfficial: *official, Interval: time.Duration(*interval) * time.Second, Stop: ctx.Done()}
 		if chat != "" {
 			c, err := r.ResolveChatInfo(chat, false)
@@ -325,25 +390,33 @@ func (rc *runCtx) watch(args []string) int {
 			}
 			opt.ChatID = c.ChatID
 		}
-		rc.notify("note: watching for new messages; press Ctrl+C to stop")
 		opt.Emit = func(h line.SearchHit) bool {
 			seen++
 			code = rc.emitSearch([]line.SearchHit{h})
-			return code == 0 && (*count == 0 || seen < *count)
+			// Output that cannot be written ends the watch.
+			return code == 0 && rc.outFailed() == nil && (*count == 0 || seen < *count)
 		}
-		// Not returned: withReader would start over at the newest message and
-		// skip what came in while the database could not be read.
-		watchErr = r.Watch(opt)
-		return nil
+		var err error
+		follow, err = r.PrepareWatch(opt)
+		return err
 	})
-	if err == nil {
-		err = watchErr
-	}
 	if err != nil {
+		return rc.fail(err)
+	}
+	if rc.savedHistory {
+		go followLINE(ctx, source, rc.notify)
+		rc.notify("note: watching for new messages from LINE; press Ctrl+C to stop")
+	} else {
+		rc.notify("note: watching for new messages; press Ctrl+C to stop")
+	}
+	if err := follow(); err != nil {
 		return rc.fail(err)
 	}
 	return code
 }
+
+// followLINE is line.Follow; tests swap it out.
+var followLINE = line.Follow
 
 // startWatch sets the output of line watch: one line per message, each with
 // sender_id, because no row ever sits beside another to show a shared name.
@@ -385,7 +458,11 @@ func (rc *runCtx) read(args []string) int {
 	sess := line.NewSession() // kept if withReader runs again: LINE's server is not asked twice
 	var resolved line.ChatSummary
 	var fr *line.Freshness
-	err = rc.withReader(func(r *line.Reader) (e error) {
+	// A native login's open chat is read from LINE when it is opened, as LINE
+	// for PC does; the history is closed meanwhile, since the fetch writes it.
+	var fetchFrom line.Provider
+	fetched := false
+	readChat := func(r *line.Reader) (e error) {
 		if chat == "" {
 			// --around without a chat: everything below works on the message's chat.
 			if chat, e = r.MessageChat(*around); e != nil {
@@ -394,6 +471,10 @@ func (rc *runCtx) read(args []string) int {
 		}
 		if resolved, e = r.ResolveChatInfo(chat, false); e != nil {
 			return
+		}
+		if !fetched && *around == "" && !rc.offline && rc.savedHistory && resolved.Type == "open" {
+			fetchFrom = r.Provider()
+			return errFetchFirst
 		}
 		opt.ChatArg = resolved.ChatID
 		if *around != "" {
@@ -408,17 +489,23 @@ func (rc *runCtx) read(args []string) int {
 		}
 		fr, e = r.ChatFreshness(resolved.ChatID)
 		return
-	})
+	}
+	err = rc.withReader(readChat)
+	if errors.Is(err, errFetchFirst) {
+		if e := fetchOpenChat(fetchFrom, resolved.ChatID, rc.notify); e != nil {
+			rc.notify("could not read this open chat from LINE (" + e.Error() + "); showing what was read before")
+		}
+		fetched, rc.caughtUp = true, true
+		err = rc.withReader(readChat)
+	}
 	if err != nil {
 		return rc.fail(err)
 	}
 	rc.noteResolved(chat, resolved)
-	hint := hintNone
-	if *offline {
-		hint = hintOffline
-	}
+	rc.humanChat = resolved
+	hint := rc.historyHint(hintNone)
 	if *around != "" {
-		rc.noteHistory(fr, res.Messages, 0, 0, hintRead)
+		rc.noteHistory(fr, res.Messages, 0, 0, rc.historyHint(hintRead))
 		return rc.emitMessages(res.Messages, true)
 	}
 	rc.noteOnline(rep)
@@ -478,22 +565,24 @@ func (rc *runCtx) search(args []string) int {
 	if *typ == "link" {
 		rc.notify("note: --type link is the older name of --type post (album and note posts); for messages with a URL or link preview use --type url")
 	}
-	var res []line.SearchHit
 	var fr *line.Freshness
-	err = rc.withReader(func(r *line.Reader) (e error) {
-		res, e = r.Search(line.SearchOptions{
+	res, err := readRows(rc, func(r *line.Reader) ([]line.SearchHit, error) {
+		hits, e := r.Search(line.SearchOptions{
 			Query: text, ChatID: *chat, From: *from, ContentType: *typ,
 			ChatType: *ctype, SinceTs: st, UntilTs: ut, Limit: *limit, Order: *order,
 		})
-		if e == nil && *chat != "" {
+		if e == nil && *chat != "" && !rc.allAccounts() {
 			fr, e = r.ChatFreshness(*chat)
 		}
-		return
-	})
+		return hits, e
+	}, func(h *line.SearchHit, a string) { h.Account = a })
 	if err != nil {
 		return rc.fail(err)
 	}
-	rc.noteStale(fr, ut, hintRead)
+	if rc.allAccounts() {
+		res = mergeByTime(res, func(h line.SearchHit) int64 { return h.SentMs }, *order == "asc", line.EffectiveLimit(*limit, line.DefaultSearchLimit))
+	}
+	rc.noteStale(fr, ut, rc.historyHint(hintRead))
 	next := "older: rerun with --until <last sent_at>"
 	if *order == "asc" {
 		next = "newer: rerun with --since <last sent_at>"
@@ -533,16 +622,17 @@ func (rc *runCtx) findFile(args []string) int {
 	if err != nil {
 		return rc.fail(err)
 	}
-	var res []line.FileHit
-	err = rc.withReader(func(r *line.Reader) (e error) {
-		res, e = r.FindFile(line.FindFileOptions{
+	res, err := readRows(rc, func(r *line.Reader) ([]line.FileHit, error) {
+		return r.FindFile(line.FindFileOptions{
 			Query: positional(fs), Ext: *ext, ChatID: *chat, ChatType: *ctype, From: *from,
 			SinceTs: st, UntilTs: ut, Limit: *limit, Order: *order, LocalSearch: !*noLocal,
 		})
-		return
-	})
+	}, func(f *line.FileHit, a string) { f.Account = a })
 	if err != nil {
 		return rc.fail(err)
+	}
+	if rc.allAccounts() {
+		res = mergeByTime(res, func(f line.FileHit) int64 { return f.SentMs }, *order == "asc", line.EffectiveLimit(*limit, line.DefaultFindFileLimit))
 	}
 	next := "older: rerun with --until <last sent_at>"
 	if *order == "asc" {
@@ -575,7 +665,7 @@ func (rc *runCtx) preview(args []string) int {
 	}
 	var res []line.PreviewResult
 	err = rc.withReader(func(r *line.Reader) (e error) {
-		res, e = r.Preview(line.PreviewOptions{ChatArg: chat, SinceTs: st, UntilTs: ut, Limit: *limit, OutDir: *out})
+		res, e = r.Preview(line.PreviewOptions{ChatArg: chat, SinceTs: st, UntilTs: ut, Limit: *limit, OutDir: *out, Notify: rc.notify})
 		return
 	})
 	if err != nil {
@@ -654,23 +744,26 @@ func (rc *runCtx) unread(args []string) int {
 	if err := checkLimit("--per-chat-limit", *perChat); err != nil {
 		return rc.fail(err)
 	}
-	var res []line.UnreadChat
 	var rep line.OnlineReport
 	sess := line.NewSession()
-	err := rc.withReader(func(r *line.Reader) (e error) {
+	res, err := readRows(rc, func(r *line.Reader) ([]line.UnreadChat, error) {
 		r.UseServer(line.OnlineOptions{Enabled: !*offline, Notify: rc.notify, Session: sess})
-		res, e = r.Unread(line.UnreadOptions{LimitChats: *limitChats, IncludeOfficial: *includeOfficial, IncludeHidden: *includeHidden, PerChatLimit: *perChat, LineStopped: rc.dataAsOf != ""})
+		got, e := r.Unread(line.UnreadOptions{LimitChats: *limitChats, IncludeOfficial: *includeOfficial, IncludeHidden: *includeHidden, PerChatLimit: *perChat, LineStopped: rc.dataAsOf != ""})
 		rep = r.OnlineReport()
-		return
-	})
+		if e == nil && rc.allAccounts() {
+			rc.noteOnline(rep)
+		}
+		return got, e
+	}, func(u *line.UnreadChat, a string) { u.Account = a })
 	if err != nil {
 		return rc.fail(err)
 	}
-	rc.noteOnline(rep)
-	hint := hintNone
-	if *offline {
-		hint = hintOffline
+	if rc.allAccounts() {
+		res = mergeByTime(res, func(u line.UnreadChat) int64 { return u.LastActivityMs }, false, line.EffectiveLimit(*limitChats, line.DefaultUnreadChats))
+	} else {
+		rc.noteOnline(rep)
 	}
+	hint := rc.historyHint(hintNone)
 	rc.noteLimit(len(res), line.EffectiveLimit(*limitChats, line.DefaultUnreadChats), "raise --limit-chats")
 	cut := 0
 	for _, u := range res {
@@ -776,7 +869,8 @@ func (rc *runCtx) send(args []string) int {
 	fs.Var(&mentions, "mention", "")
 	mentionAll := fs.Bool("mention-all", false, "")
 	asFile := fs.Bool("as-file", false, "")
-	if err := parseArgs(fs, args, "stdin", "dry-run", "yes", "y", "allow-duplicate", "as-file", "mention-all"); err != nil {
+	asVoice := fs.Bool("as-voice", false, "")
+	if err := parseArgs(fs, args, "stdin", "dry-run", "yes", "y", "allow-duplicate", "as-file", "as-voice", "mention-all"); err != nil {
 		return rc.fail(err)
 	}
 	if fs.NArg() > 0 {
@@ -805,6 +899,12 @@ func (rc *runCtx) send(args []string) int {
 	if *asFile && len(files) == 0 {
 		return rc.fail(invalid("--as-file applies to --file; give the files to send with --file"))
 	}
+	if *asVoice && len(files) == 0 {
+		return rc.fail(invalid("--as-voice applies to --file; give the recordings to send with --file"))
+	}
+	if *asVoice && *asFile {
+		return rc.fail(invalid("give only one of --as-file and --as-voice"))
+	}
 	if len(mentions) > 0 || *mentionAll {
 		if len(files) > 0 {
 			return rc.fail(invalid("--mention and --mention-all apply to a text message; send the files in a separate command"))
@@ -823,7 +923,12 @@ func (rc *runCtx) send(args []string) int {
 		if err != nil {
 			return rc.fail(err)
 		}
-		prepared, err := line.PrepareFiles(paths, *asFile, *allowDup, rc.notify)
+		var prepared []line.PreparedFile
+		if *asVoice {
+			prepared, err = line.PrepareVoice(paths, *allowDup)
+		} else {
+			prepared, err = line.PrepareFiles(paths, *asFile, *allowDup, rc.notify)
+		}
 		if err != nil {
 			return rc.fail(err)
 		}
@@ -947,10 +1052,16 @@ func expandFiles(files []string) ([]string, error) {
 		if len(m) == 0 {
 			return nil, invalid("no file matches --file " + strconv.Quote(f))
 		}
+		n := len(out)
 		for _, p := range m {
 			if st, err := os.Stat(p); err == nil && st.Mode().IsRegular() {
 				out = append(out, p)
 			}
+		}
+		// Each --file must give a file; a pattern that names only folders
+		// must not turn into an empty send or album.
+		if len(out) == n {
+			return nil, invalid("--file " + strconv.Quote(f) + " matches no file, only folders")
 		}
 	}
 	return out, nil

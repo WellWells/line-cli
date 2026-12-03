@@ -3,6 +3,8 @@ package line
 import (
 	"fmt"
 	"time"
+
+	"github.com/ncruces/go-sqlite3"
 )
 
 const (
@@ -29,33 +31,41 @@ type WatchOptions struct {
 }
 
 type watcher struct {
-	opt     WatchOptions
-	cursor  int64 // rows up to this rowid are done
-	sinceMs int64
-	seen    map[string]bool
+	opt    WatchOptions
+	cursor int64 // rows up to this rowid are done
+	// cursorID is the message at the cursor's row. SQLite gives a removed
+	// last row's rowid to the next row, so when that message is gone, rows
+	// after the cursor may hide below it.
+	cursorID string
+	sinceMs  int64
+	// seen holds the messages handed over, and those already there at the
+	// start: a message LINE rewrites into a new row is not new.
+	seen map[string]bool
 	// holdStart is when the pass first stopped at a sealed row; zero when no
 	// row waits. Everything behind that row waits with it, so the wait is
 	// shared: a run of sealed rows costs one grace, not one each.
 	holdStart time.Time
 }
 
-// Watch follows the local database and hands over messages as LINE stores
-// them. It only reads this PC's data: what LINE PC does not store (thread
-// replies, open chats it has not synced) never appears.
-func (r *Reader) Watch(opt WatchOptions) error {
+// PrepareWatch records the current end of history. The caller closes the
+// initial reader before starting the loop so writers can commit between polls.
+func (r *Reader) PrepareWatch(opt WatchOptions) (func() error, error) {
 	w, err := r.newWatcher(opt, time.Now())
 	if err != nil {
-		return err
+		return nil, err
 	}
+	reopen, path := r.db.Reopen, r.db.path
 	pass := func(now time.Time) (bool, error) {
-		db, err := r.db.Reopen()
+		db, err := reopen()
 		if err != nil {
 			return true, err
 		}
 		defer db.Close()
 		return w.poll(NewReader(db), now)
 	}
-	return w.loop(pass, func() string { return changeStamp(r.db.path) })
+	return func() error {
+		return w.loop(pass, func() string { return changeStamp(path) })
+	}, nil
 }
 
 func (r *Reader) newWatcher(opt WatchOptions, now time.Time) (*watcher, error) {
@@ -63,10 +73,22 @@ func (r *Reader) newWatcher(opt WatchOptions, now time.Time) (*watcher, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &watcher{
-		opt: opt, cursor: cursor, sinceMs: now.Add(-watchLookback).UnixMilli(),
-		seen: map[string]bool{},
-	}, nil
+	w := &watcher{opt: opt, cursor: cursor, sinceMs: now.Add(-watchLookback).UnixMilli(), seen: map[string]bool{}}
+	if w.cursorID, err = r.idAtRow(cursor); err != nil {
+		return nil, err
+	}
+	err = r.scan("SELECT _id FROM _message WHERE _createdTime>=?", func(st *sqlite3.Stmt) { w.seen[st.ColumnText(0)] = true }, w.sinceMs)
+	return w, err
+}
+
+// idAtRow is the id of the message at rowid, or "" when there is none.
+func (r *Reader) idAtRow(rowid int64) (string, error) {
+	if rowid <= 0 {
+		return "", nil
+	}
+	id := ""
+	err := r.scan("SELECT _id FROM _message WHERE rowid=?", func(st *sqlite3.Stmt) { id = st.ColumnText(0) }, rowid)
+	return id, err
 }
 
 func (r *Reader) lastRowID() (int64, error) {
@@ -120,8 +142,21 @@ func (w *watcher) loop(pass func(time.Time) (bool, error), stamp func() string) 
 // poll hands over the rows after the cursor and reports whether to go on.
 func (w *watcher) poll(r *Reader, now time.Time) (bool, error) {
 	last, err := r.lastRowID()
-	if err != nil || last <= w.cursor {
+	if err != nil {
 		return true, err
+	}
+	at, err := r.idAtRow(w.cursor)
+	if err != nil {
+		return true, err
+	}
+	if last < w.cursor || at != w.cursorID {
+		// Rows at the end went away, so new rows may have taken rowids
+		// already passed: look again at the whole window. seen keeps out
+		// what was handed over.
+		w.cursor, w.cursorID = 0, ""
+	}
+	if last <= w.cursor {
+		return true, nil
 	}
 	if err := r.buildMaps(); err != nil {
 		return true, err
@@ -132,8 +167,8 @@ func (w *watcher) poll(r *Reader, now time.Time) (bool, error) {
 	if err := r.buildOwnMids(); err != nil {
 		return true, err
 	}
-	sql := "SELECT rowid AS _rowid, * FROM _message WHERE rowid > ?"
-	args := []any{w.cursor}
+	sql := "SELECT rowid AS _rowid, * FROM _message WHERE rowid > ? AND _createdTime >= ?"
+	args := []any{w.cursor, w.sinceMs}
 	if w.opt.ChatID != "" {
 		sql += " AND _chatId = ?"
 		args = append(args, w.opt.ChatID)
@@ -156,12 +191,12 @@ func (w *watcher) poll(r *Reader, now time.Time) (bool, error) {
 		rowid, id, chatID := st.ColumnInt64(col("_rowid")), st.ColumnText(col("_id")), st.ColumnText(col("_chatId"))
 		created := st.ColumnInt64(col("_createdTime"))
 		if w.seen[id] || created < w.sinceMs {
-			w.cursor = rowid
+			w.cursor, w.cursorID = rowid, id
 			continue
 		}
 		info := r.maps.resolveChat(chatID)
 		if info.typ == "official" && !w.opt.IncludeOfficial && w.opt.ChatID == "" {
-			w.cursor = rowid
+			w.cursor, w.cursorID = rowid, id
 			continue
 		}
 		m := r.readMessageRow(st, idx)
@@ -174,7 +209,7 @@ func (w *watcher) poll(r *Reader, now time.Time) (bool, error) {
 				return true, stepErr(st) // the next pass starts at this row
 			}
 		}
-		w.cursor = rowid
+		w.cursor, w.cursorID = rowid, id
 		w.seen[id] = true
 		if !w.opt.Emit(SearchHit{ChatID: chatID, ChatName: info.name, ChatType: info.typ, Message: m}) {
 			return false, nil
@@ -184,8 +219,12 @@ func (w *watcher) poll(r *Reader, now time.Time) (bool, error) {
 		return true, err
 	}
 	w.holdStart = time.Time{}
-	if rows < watchBatch {
-		w.cursor = last // rows of other chats need no second look
+	if rows < watchBatch && last != w.cursor {
+		// Rows of other chats, or older ones, need no second look.
+		if w.cursorID, err = r.idAtRow(last); err != nil {
+			return true, err
+		}
+		w.cursor = last
 	}
 	return true, nil
 }

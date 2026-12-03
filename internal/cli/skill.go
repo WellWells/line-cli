@@ -269,6 +269,9 @@ func (rc *runCtx) skill(args []string) int {
 		}
 	}
 	if action == "" {
+		if rc.asJSON {
+			return rc.fail(invalid("line skill prints Markdown; use line skill install or uninstall for JSON results"))
+		}
 		fmt.Fprint(rc.out, linecli.Skill)
 		return 0
 	}
@@ -543,7 +546,21 @@ func writeSkillFile(dir string) (string, error) {
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return "", err
 	}
-	if err := os.WriteFile(path, []byte(linecli.Skill), 0o644); err != nil {
+	// Write a new file and move it over the old one: SKILL.md may be a hard
+	// link, and writing into it would change the file it shares.
+	tmp, err := os.CreateTemp(dir, ".SKILL-*.md")
+	if err != nil {
+		return "", err
+	}
+	_, err = tmp.WriteString(linecli.Skill)
+	if cerr := tmp.Close(); err == nil {
+		err = cerr
+	}
+	if err == nil {
+		err = os.Rename(tmp.Name(), path)
+	}
+	if err != nil {
+		os.Remove(tmp.Name())
 		return "", err
 	}
 	return status, nil

@@ -96,7 +96,7 @@ func TestTypoNoteInChinese(t *testing.T) {
 		{[]string{"raed"}, "did you mean 'line read'?", "line: 沒有 raed 這個指令，你是不是要打 line read？\n"},
 		{[]string{"sta"}, "did you mean", "line: 沒有 sta 這個指令，你是不是要打 line stats 或 line status？\n"},
 		{[]string{"read", "--limt", "5", "x"}, "did you mean --limit?", "line: read 沒有 --limt 這個旗標，你是不是要打 --limit？\n"},
-		{[]string{"chats", "--json"}, "output is JSON by default", "line: chats 沒有 --json 這個旗標，輸出本來就是 JSON；--json 只用在 help，例如 line help chats --json。\n"},
+		{[]string{"version", "--json"}, "version prints one line of text", "line: version 沒有 --json 這個旗標，version 只印一行文字，不輸出 JSON；JSON 格式的說明請用 line help version --json。\n"},
 		{[]string{"help", "raed"}, "did you mean 'line help read'?", "line: 沒有 raed 這個指令或說明主題，你是不是要打 line help read？\n"},
 		{[]string{"--txet", "chats"}, "did you mean --text?", "line: 沒有 --txet 這個旗標，你是不是要打 --text？\n"},
 		{[]string{"skill", "instal"}, "did you mean 'line skill install'?", "line: skill 沒有 instal 這個動作，你是不是要打 line skill install？\n"},
@@ -139,13 +139,14 @@ func TestDidYouMeanErrors(t *testing.T) {
 		{[]string{"chats", "--txet"}, "did you mean --text?"}, // global flags count too
 		{[]string{"chats", "--hlep"}, "did you mean --help?"},
 		{[]string{"chats", "--nope"}, ""},
-		{[]string{"chats", "--json"}, "output is JSON by default (--json goes only with help, as in 'line help chats --json')"},
+		{[]string{"version", "--json"}, "version prints one line of text, not JSON"},
+		{[]string{"chats", "--human"}, "flag provided but not defined: -human"}, // only read, search, unread and status have it
 		{[]string{"help", "raed"}, "unknown command or help topic: raed; did you mean 'line help read'?"},
 		{[]string{"help", "recipe"}, "did you mean 'line help recipes'?"},
 		{[]string{"help", "bogus"}, ""},
 		{[]string{"--txet", "chats"}, "unknown flag: --txet; did you mean --text? (see 'line help')"},
 		{[]string{"--verison"}, "did you mean --version?"},
-		{[]string{"--limit", "5", "read", "x"}, "unknown flag: --limit; only --compact, --ids, --jsonl, --out and --text go before the command (see 'line help')"},
+		{[]string{"--limit", "5", "read", "x"}, "unknown flag: --limit; only " + byEdition("--account, ", "") + "--compact, --ids, --jsonl, --out and --text go before the command (see 'line help')"},
 		{[]string{"skill", "instal"}, "skill takes install, uninstall or nothing, not instal; did you mean 'line skill install'?"},
 	} {
 		rc, out := runCLI(c.args...)

@@ -42,26 +42,40 @@
         else { Copy-Item -LiteralPath (Join-Path $src $name) -Destination $to }
     }
 
-    # Install-Program copies a program into place. A running program cannot be
-    # overwritten, but it can be renamed: the renamed copy is deleted here, or
-    # by the next install if it is still running.
-    function Install-Program($from, $to) {
-        $folder = Split-Path -Parent $to
-        $leaf = Split-Path -Leaf $to
-        New-Item -ItemType Directory -Force -Path $folder | Out-Null
-        Get-ChildItem -LiteralPath $folder -Filter "$leaf.*.old" -ErrorAction SilentlyContinue | Remove-Item -Force -ErrorAction SilentlyContinue
-        $old = $null
-        if (Test-Path -LiteralPath $to) {
-            $old = "$to.$([Guid]::NewGuid().ToString('N')).old"
-            Move-Item -LiteralPath $to -Destination $old
-        }
+    # Install-Programs puts every program of $pairs (from, to) in place, or
+    # none: the program and its launcher must be the same version. A running
+    # program cannot be overwritten, but it can be renamed, so each old one is
+    # renamed first, and all are put back if a step fails, $check included.
+    # The renamed copies are deleted at the end, or by the next install if
+    # one is still running. It returns what $check returns.
+    function Install-Programs($pairs, [scriptblock]$check) {
+        $moved = @()
+        $copied = @()
         try {
-            Copy-Item -LiteralPath $from -Destination $to
+            foreach ($p in $pairs) {
+                $to = $p[1]
+                $folder = Split-Path -Parent $to
+                $leaf = Split-Path -Leaf $to
+                New-Item -ItemType Directory -Force -Path $folder | Out-Null
+                Get-ChildItem -LiteralPath $folder -Filter "$leaf.*.old" -ErrorAction SilentlyContinue | Remove-Item -Force -ErrorAction SilentlyContinue
+                if (Test-Path -LiteralPath $to) {
+                    $old = "$to.$([Guid]::NewGuid().ToString('N')).old"
+                    Move-Item -LiteralPath $to -Destination $old
+                    $moved += , @($to, $old)
+                }
+            }
+            foreach ($p in $pairs) {
+                Copy-Item -LiteralPath $p[0] -Destination $p[1]
+                $copied += $p[1]
+            }
+            $result = & $check
         } catch {
-            if ($old) { Move-Item -LiteralPath $old -Destination $to -Force }
+            foreach ($c in $copied) { Remove-Item -LiteralPath $c -Force -ErrorAction SilentlyContinue }
+            foreach ($m in $moved) { Move-Item -LiteralPath $m[1] -Destination $m[0] -Force -ErrorAction SilentlyContinue }
             throw
         }
-        if ($old) { Remove-Item -LiteralPath $old -Force -ErrorAction SilentlyContinue }
+        foreach ($m in $moved) { Remove-Item -LiteralPath $m[1] -Force -ErrorAction SilentlyContinue }
+        $result
     }
 
     $first = -not (Test-Path -LiteralPath $exe)
@@ -89,14 +103,14 @@
         foreach ($f in $newExe, $newLauncher) {
             if (-not (Test-Path -LiteralPath $f)) { throw "$asset has no $($f.Substring($files.Length + 1)); nothing was installed." }
         }
-        Install-Program $newExe $exe
-        Install-Program $newLauncher $launcher
+        $installed = Install-Programs @(@($newExe, $exe), @($newLauncher, $launcher)) {
+            $v = (& $launcher version) -replace '^line version '
+            if ($LASTEXITCODE -ne 0 -or -not $v) { throw "$launcher was installed but did not run; the earlier version was put back." }
+            $v
+        }
     } finally {
         Remove-Item -LiteralPath $tmp -Recurse -Force -ErrorAction SilentlyContinue
     }
-
-    $installed = (& $launcher version) -replace '^line version '
-    if ($LASTEXITCODE -ne 0 -or -not $installed) { throw "$launcher was installed but did not run." }
 
     # Put cmd on the user PATH and take bin off it (earlier installs put bin
     # there), editing the registry value directly to keep its type (usually

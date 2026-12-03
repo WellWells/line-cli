@@ -39,7 +39,7 @@ func updateSetup(t *testing.T, current string) {
 	Version = current
 	t.Cleanup(func() { Version = saved })
 	// No console and no installer unless a test sets them: nothing here may
-	// ask on the real console or run PowerShell.
+	// ask on the real console or run the installer.
 	prompt, ask, install := canPrompt, askYesNo, runInstaller
 	t.Cleanup(func() { canPrompt, askYesNo, runInstaller = prompt, ask, install })
 	canPrompt = func() bool { return false }
@@ -113,7 +113,7 @@ func TestUpdateInstallFails(t *testing.T) {
 	fakeRelease(t, "1.1.0", nil)
 	runInstaller = func(string, io.Writer) error { return errors.New("exit status 1") }
 	rc, out, errb := runCLIErr("update", "-y")
-	if rc == 0 || !strings.Contains(string(out)+errb, "UPDATE_FAILED") || !strings.Contains(string(out)+errb, "| iex") {
+	if rc == 0 || !strings.Contains(string(out)+errb, "UPDATE_FAILED") || !strings.Contains(string(out)+errb, updateCommand()) {
 		t.Errorf("exit %d: %s %s", rc, out, errb)
 	}
 }
@@ -145,22 +145,6 @@ func TestNewerRelease(t *testing.T) {
 	}
 }
 
-func TestInstallCommand(t *testing.T) {
-	plain := "irm https://github.com/" + updateRepo + "/releases/latest/download/install.ps1 | iex"
-	store := `C:\Users\a\AppData\Local\linecli`
-	for _, c := range []struct{ exe, want string }{
-		{store + `\bin\linecli.exe`, plain},
-		{`c:\users\a\appdata\local\LINECLI\BIN\linecli.exe`, plain},
-		{`C:\repo\linecli.exe`, plain},
-		{`D:\Tools\line\bin\linecli.exe`, `$env:LINECLI_INSTALL_DIR='D:\Tools\line'; ` + plain},
-		{`D:\It's\bin\linecli.exe`, `$env:LINECLI_INSTALL_DIR='D:\It''s'; ` + plain},
-	} {
-		if got := installCommand(c.exe, store); got != c.want {
-			t.Errorf("%s:\n got %s\nwant %s", c.exe, got, c.want)
-		}
-	}
-}
-
 func TestDailyNoteOncePerDay(t *testing.T) {
 	updateSetup(t, "1.0.0")
 	calls := fakeRelease(t, "1.1.0", nil)
@@ -168,7 +152,7 @@ func TestDailyNoteOncePerDay(t *testing.T) {
 	dailyUpdateNote("read", false, &errb, day(5))
 	note := errb.String()
 	if *calls != 1 || !strings.HasPrefix(note, "line: note:") || strings.Count(note, "\n") != 1 ||
-		!strings.Contains(note, "1.1.0") || !strings.Contains(note, "1.0.0") || !strings.Contains(note, "| iex") {
+		!strings.Contains(note, "1.1.0") || !strings.Contains(note, "1.0.0") || !strings.Contains(note, updateCommand()) {
 		t.Fatalf("calls %d, note %q", *calls, note)
 	}
 	errb.Reset()
@@ -222,6 +206,7 @@ func TestDailyNoteSkips(t *testing.T) {
 		{name: "version", cmd: "version", version: "1.0.0", edition: "full"},
 		{name: "skill", cmd: "skill", version: "1.0.0", edition: "full"},
 		{name: "uninstall", cmd: "uninstall", version: "1.0.0", edition: "full"},
+		{name: "local logout", cmd: "logout", version: "1.0.0", edition: "full"},
 		{name: "update", cmd: "update", version: "1.0.0", edition: "full"},
 		{name: "watch", cmd: "watch", version: "1.0.0", edition: "full"},
 		{name: "no command", cmd: "", version: "1.0.0", edition: "full"},
@@ -322,7 +307,7 @@ func TestUpdateCommand(t *testing.T) {
 	if err := json.Unmarshal(out, &got); err != nil {
 		t.Fatal(err)
 	}
-	if got.Current != "1.0.0" || got.Latest != "1.1.0" || !got.UpdateAvailable || !strings.Contains(got.Command, "| iex") {
+	if got.Current != "1.0.0" || got.Latest != "1.1.0" || !got.UpdateAvailable || got.Command != updateCommand() {
 		t.Errorf("result %+v", got)
 	}
 

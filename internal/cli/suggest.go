@@ -154,8 +154,14 @@ func flagError(fs *flag.FlagSet, err error) error {
 	en, zh := didYouMean(name, flagNames(fs, "help"), flagName)
 	if name == "json" {
 		ex := "line help " + fs.Name() + " --json"
-		en = "; output is JSON by default (--json goes only with help, as in '" + ex + "')"
-		zh = "輸出本來就是 JSON；--json 只用在 help，例如 " + ex + "。"
+		switch fs.Name() {
+		case "version":
+			en = "; version prints one line of text, not JSON (its help as JSON: '" + ex + "')"
+			zh = "version 只印一行文字，不輸出 JSON；JSON 格式的說明請用 " + ex + "。"
+		default:
+			en = "; output is JSON by default (this command's help as JSON: '" + ex + "')"
+			zh = "輸出本來就是 JSON；JSON 格式的說明請用 " + ex + "。"
+		}
 	}
 	return typo(err.Error()+en, fs.Name()+" 沒有 "+flagName(name)+" 這個旗標", zh)
 }

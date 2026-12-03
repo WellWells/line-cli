@@ -19,7 +19,7 @@ import (
 // The subcommands of notes and albums; a group named like one is given by
 // its chat_id.
 var (
-	notesSubs  = []string{"add", "comment", "delete", "download"}
+	notesSubs  = []string{"add", "comment", "edit", "delete", "download"}
 	albumsSubs = []string{"add", "delete", "download"}
 )
 
@@ -33,7 +33,7 @@ func timelineSub(args []string, subs []string) (sub, chat string) {
 }
 
 // outputFlags are the global flags every subcommand takes.
-var outputFlags = map[string]bool{"text": true, "compact": true, "jsonl": true, "ids": true, "out": true}
+var outputFlags = map[string]bool{"text": true, "json": true, "compact": true, "jsonl": true, "ids": true, "out": true}
 
 func flagLabel(name string) string {
 	if len(name) == 1 {
@@ -154,7 +154,7 @@ func (rc *runCtx) notes(args []string) int {
 	switch sub {
 	case "add":
 		allowed = append(allowed, "message", "message-file", "stdin", "allow-duplicate")
-	case "comment":
+	case "comment", "edit":
 		allowed = append(allowed, "id", "message", "message-file", "stdin", "allow-duplicate")
 	case "delete":
 		allowed = append(allowed, "id", "comment")
@@ -173,7 +173,7 @@ func (rc *runCtx) notes(args []string) int {
 	}
 	verb := "delete the note"
 	switch sub {
-	case "add", "comment":
+	case "add", "comment", "edit":
 		sources := 0
 		for _, n := range []string{"message", "message-file", "stdin"} {
 			if g[n] {
@@ -191,7 +191,7 @@ func (rc *runCtx) notes(args []string) int {
 			return rc.fail(err)
 		}
 		opt.Text = msg
-		verb = map[string]string{"add": "add the note", "comment": "comment"}[sub]
+		verb = map[string]string{"add": "add the note", "comment": "comment", "edit": "edit the note"}[sub]
 	case "delete":
 		if g["comment"] {
 			if err := needID(what, "--comment", *commentID, "comment"); err != nil {
@@ -210,6 +210,8 @@ func (rc *runCtx) notes(args []string) int {
 			plan, e = r.AddNote(opt)
 		case sub == "comment":
 			plan, e = r.CommentNote(opt)
+		case sub == "edit":
+			plan, e = r.EditNote(opt)
 		case g["comment"]:
 			plan, e = r.DeleteComment(opt)
 		default:
@@ -575,10 +577,10 @@ func (rc *runCtx) emitTimeline(p *line.TimelinePlan) int {
 		case !p.Sent:
 			status = "NOT DONE"
 		}
-		fmt.Fprintf(rc.out, "%s\naction: %s\ngroup: %s (%s)\n", status, p.Action, p.ToName, p.To)
-		for _, f := range [][2]string{{"note", p.PostID}, {"comment", p.CommentID}, {"album", p.AlbumID}, {"title", p.Title}, {"text", p.Text}, {"photos", strings.Join(p.Photos, ", ")}} {
+		rc.textf("%s\naction: %s\ngroup: %s (%s)\n", status, p.Action, p.ToName, p.To)
+		for _, f := range [][2]string{{"note", p.PostID}, {"comment", p.CommentID}, {"album", p.AlbumID}, {"title", p.Title}, {"text", p.Text}, {"previous text", p.Previous}, {"photos", strings.Join(p.Photos, ", ")}} {
 			if f[1] != "" {
-				fmt.Fprintf(rc.out, "%s: %s\n", f[0], f[1])
+				rc.textf("%s: %s\n", f[0], f[1])
 			}
 		}
 		for _, f := range p.Files {
@@ -586,19 +588,22 @@ func (rc *runCtx) emitTimeline(p *line.TimelinePlan) int {
 			if f.GPSRemoved {
 				gps = ", location removed"
 			}
-			fmt.Fprintf(rc.out, "%s %s (%d bytes%s): %s\n", f.Kind, f.Name, f.Bytes, gps, f.Status)
+			rc.textf("%s %s (%d bytes%s): %s\n", f.Kind, f.Name, f.Bytes, gps, f.Status)
 			if f.Error != "" {
-				fmt.Fprintf(rc.out, "  error: %s\n", f.Error)
+				rc.textf("  error: %s\n", f.Error)
 			}
 		}
+		if p.PhotoCount != nil {
+			rc.textf("photos in the album: %d (all are deleted with it)\n", *p.PhotoCount)
+		}
 		if p.Deleted != nil {
-			fmt.Fprintf(rc.out, "deleted: %d\n", *p.Deleted)
+			rc.textf("deleted: %d\n", *p.Deleted)
 		}
 		if p.URL != "" {
-			fmt.Fprintf(rc.out, "url: %s\n", p.URL)
+			rc.textf("url: %s\n", p.URL)
 		}
 		if p.Error != "" {
-			fmt.Fprintf(rc.out, "stopped: %s: %s\n", p.Error, p.ErrorMessage)
+			rc.textf("stopped: %s: %s\n", p.Error, p.ErrorMessage)
 		}
 	}
 	if p.Error != "" {

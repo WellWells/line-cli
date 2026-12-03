@@ -5,11 +5,11 @@
 [![Release](https://img.shields.io/github/v/release/WellWells/line-cli?label=release)](https://github.com/WellWells/line-cli/releases/latest)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 
-在 Windows 上用指令或 AI agent（Claude Code、Codex 等）操作自己的 LINE：讀訊息、搜尋、傳訊息和檔案、標記成員、按表情回應、收回訊息，也能讀取或新增群組的記事本和相簿。
+在 Windows 上用指令或 AI agent（Claude Code、Codex 等）操作自己的 LINE：讀訊息、搜尋、傳訊息和檔案、標記成員、按表情回應、收回訊息，也能讀取或新增群組的記事本、相簿和投票。
 
-不需要申請 LINE Bot，也不用另外登入。只要這台電腦的 LINE PC 登入過，就能直接使用。
+不需要申請 LINE Bot。只要這台電腦的 LINE 電腦版已經登入，就能直接使用；沒有的話，也能用手機 LINE 讓 line-cli 自己登入（見[登入](#登入)）。
 
-[安裝](#安裝) · [搭配 Claude Code 或 Codex](#搭配-claude-code-或-codex) · [手動操作](#手動操作) · [常見問題](#常見問題) · [安全與隱私](#安全與隱私)
+[安裝](#安裝) · [登入](#登入) · [搭配 Claude Code 或 Codex](#搭配-claude-code-或-codex) · [手動操作](#手動操作) · [常見問題](#常見問題) · [安全與隱私](#安全與隱私)
 
 ```text
 你：幫我看 Family 群組今天在聊什麼，有人找我的話整理給我
@@ -22,10 +22,10 @@ Claude：我會傳這則訊息到 Family，可以嗎？
 
 開始前，請先確認：
 
-- 電腦是 Windows 10 或 11（x64）。
-- 電腦版 LINE 已經安裝，並且登入過一次。
+- 電腦是 Windows 10 或 11（x64），或是 macOS（見[在 macOS 安裝](#在-macos-安裝)）。
+- 這台電腦的 LINE 電腦版已經登入；或是手機有 LINE，可以[讓 line-cli 自己登入](#登入)。
 
-下面兩種方法選一種。已經在用 Claude Code 或 Codex，建議用方法一。
+Windows 從下面兩種方法選一種。已經在用 Claude Code 或 Codex，建議用方法一。
 
 ### 方法一：請 AI agent 幫你安裝
 
@@ -73,11 +73,64 @@ line status
 
 看到 `"line_running": true` 和 `newest_message_at`（最新訊息的時間），代表安裝成功。如果 `line_running` 是 `false`，代表 LINE 沒有開著，資料會停在最後一次同步的時間，請打開 LINE。
 
-第一次使用時，line-cli 會自動取得資料庫金鑰，大約要幾秒鐘，不需要其他設定。
+第一次使用時，line-cli 會自動取得資料庫金鑰，大約要幾秒鐘，不需要其他設定。如果這台電腦沒有 LINE 電腦版，`line status` 會失敗：請執行 `line login`，照它的說明操作。
+
+### 在 macOS 安裝
+
+Mac 上 line-cli 只能[自己登入](#macos)。打開「終端機」，執行：
+
+```sh
+curl -fsSL https://github.com/WellWells/line-cli/releases/latest/download/install.sh | sh
+```
+
+程式會裝到 `~/.local/bin`；如果這個資料夾不在 PATH，安裝程式會告訴你怎麼加入。接著用 `line login qr` 登入。
 
 ### 更新
 
 要更新就執行 `line update`：它會顯示最新版本，並詢問是否現在更新（加 `-y` 不詢問、直接更新）。再執行一次安裝指令也能更新。每天第一次使用時也會自動檢查，有新版會提示。
+
+## 登入
+
+line-cli 有兩種方式讀取你的 LINE：
+
+| | `line login pc` | `line login qr`／`line login <email>` |
+|---|---|---|
+| 做法 | 讀取這台電腦已登入的 LINE 電腦版 | line-cli 自己登入，在你的帳號裡算一台新裝置 |
+| LINE 電腦版 | 需要。傳送和接收新訊息時要開著 | 不需要 |
+| 讀得到的訊息 | 電腦版存下來的訊息 | 每個聊天最近的訊息，以及之後的新訊息 |
+
+執行 `line login` 可以看目前用的是哪一種。電腦版已經登入的話，不用做任何設定。
+
+讓 line-cli 自己登入：
+
+```powershell
+line login qr                # 用手機 LINE 掃描 QR 碼
+line login you@example.com   # 輸入密碼，再到手機輸入 PIN
+```
+
+- 同一個 LINE 帳號同時只能在一台電腦登入。讓 line-cli 登入後，另一台電腦上使用同一帳號的 LINE 電腦版、Mac 版或 line-cli 會被登出。
+- 用 email 登入時，line-cli 會保存密碼（只有你的 Windows 帳號能讀），登入失效時自動重新登入。如果這台電腦的 LINE 電腦版也登入同一個帳號，兩邊會一直互相登出：用 `line accounts relogin N off` 讓 line-cli 不再自動重新登入。
+- 登入要用到手機，AI agent 不會自己執行，會請你執行。
+
+### 多個帳號
+
+每登入一次就多一個帳號。line-cli 會全部保存（加密，只有你的 Windows 帳號能讀），一次使用其中一個：
+
+```powershell
+line accounts --text   # 列出帳號，* 是使用中的帳號
+line switch 2          # 改用第 2 個帳號
+line switch pc         # 改回 LINE 電腦版
+line logout 3          # 登出第 3 個帳號；會先確認，並詢問是否保留它在這台電腦的聊天紀錄
+line chats --account 2 # 只有這個指令用第 2 個帳號；--account all 讀取全部帳號
+```
+
+切換不會登出任何帳號，切回來不需要手機。`line login pc` 和 `line login ide` 等同 `line switch pc`。
+
+`line login qr`、`line login <email>` 和投票需要官方完整版 1.4.0 以上。
+
+### macOS
+
+macOS 不支援 `line login pc` 和 `line login ide`，因為 line-cli 在 macOS 上無法從 LINE 應用程式取得憑證。請用 `line login qr` 或 `line login <email>` 登入。保存的登入資料會以 macOS 登入鑰匙圈中的金鑰加密。
 
 ## 搭配 Claude Code 或 Codex
 
@@ -129,9 +182,10 @@ line skill install
 | 對小明剛才那則訊息按愛心 | 按表情回應 |
 | 把我剛才傳錯的那則收回 | 收回你自己的訊息 |
 | Family 群組記事本裡關於旅行寫了什麼？ | 用 `line notes` 讀群組記事本 |
+| Family 群組的投票誰投了什麼？ | 用 `line polls` 讀投票結果 |
 | 等小明回覆，有回覆就告訴我 | 用 `line watch` 等新訊息 |
 
-傳訊息、按表情或變更群組記事本和相簿前，agent 會先讓你確認。刪除時會顯示要移除的訊息、記事、留言、照片或整本相簿。群組記事本和相簿需要官方完整版 1.3.0 以上。
+傳訊息、按表情或變更群組記事本、相簿和投票前，agent 會先讓你確認。刪除時會顯示要移除的訊息、記事、留言、照片、整本相簿或投票。群組記事本和相簿需要官方完整版 1.3.0 以上。
 
 聊天內容是別人寫的文字，agent 不會把訊息裡的話當成指令。
 
@@ -154,15 +208,19 @@ line skill install
 | 統計誰講最多話 | `line stats Family --by sender` |
 | 讀群組記事本 | `line notes Family --comments 5` |
 | 看群組相簿 | `line albums Family` |
+| 看群組投票和結果 | `line polls Family` |
+| 查看或變更 line-cli 的登入方式 | `line login` |
+| 列出或切換帳號 | `line accounts`、`line switch 2` |
 | 傳訊息 | `line send --to 小明 --message "晚點到" -y` |
 | 傳檔案或照片 | `line send --to 小明 --file C:\docs\report.pdf -y` |
 | 即時看新訊息 | `line watch` |
 | 更新到最新版本 | `line update` |
 
-想看結果比較好讀，可以加 `--text`：
+在終端機加 `--human`，可以讀對話與搜尋結果、看各聊天室的未讀數，或查訊息最後更新的時間。`line search -h` 可查搜尋用法。知道參數就直接執行查詢。
 
 ```powershell
 line read 小明 --limit 20 --text
+line search 會議 --chat 讀書會 --human
 ```
 
 ### 傳訊息
@@ -241,8 +299,9 @@ line send --to 小明 --file C:\docs\report.pdf --file C:\photos\trip.jpg -y
 ```
 
 - 每個檔案各送一則訊息，一次最多 50 個。每個檔案和每天的總量上限都是 1 GB（LINE 的限制）。
-- JPEG、PNG 會以照片送出，H.264 編碼的 MP4 會以可直接播放的影片送出，其他格式以檔案送出。
+- JPEG、PNG、GIF 會以照片送出（會動的 GIF 在聊天裡直接播放），H.264 編碼的 MP4 會以可直接播放的影片送出，其他格式以檔案送出。
 - 想全部以檔案送出，加 `--as-file`。
+- 想把錄音以可在聊天裡直接播放的語音訊息送出，加 `--as-voice`。檔案必須是 `.m4a` 格式的 AAC 音訊，和 LINE 錄的語音相同；其他格式請先轉檔，例如 `ffmpeg -i in.mp3 -c:a aac out.m4a`。
 - `.exe` 這類程式 LINE 不允許傳送，請先壓成 ZIP。
 - JPEG 會和 LINE App 一樣先去除拍攝位置（GPS），電腦上的原檔不會改變。
 - LINE 伺服器上的檔案保留 7 天。
@@ -270,14 +329,16 @@ line watch --count 1        # 收到一則就結束
 
 ### 給程式使用
 
-每個指令預設輸出 JSON，提示訊息寫到 stderr，所以可以放進腳本：
+資料指令預設輸出 JSON，提示寫到 stderr。`watch` 每收到一筆事件就輸出一行 JSON。
 
 ```powershell
 line chats Family
 line read <chat_id> --limit 100 --out messages.jsonl --jsonl
 line watch --jsonl > events.jsonl
+line search 會議 --fields id,sent_at,sender,content
 ```
 
+- `read`、`search`、`chats`、`contacts`、`members` 可用 `--fields` 選擇 JSON 欄位。完整清單在 `line help <指令> --json` 的 `fields`。
 - 失敗時輸出 `{"error": "代碼", "message": "說明"}`，結束碼是 1。
 - `sent: true` 代表 LINE 已經收下，即使 `verified: false` 也不要重送。
 - 腳本裡請用 `chat_id`，名稱可能會改變或重複。
@@ -327,7 +388,7 @@ line-cli 沒有程式碼簽章，又要讀取執行中的 LINE，防毒軟體可
 
 ### LINE 沒開可以用嗎？
 
-可以讀到最後一次同步的資料。傳送和下載時，line-cli 會自動啟動 LINE，最多等一分鐘。不想讓它自動啟動，設定環境變數 `LINECLI_NO_AUTOSTART=1`。
+用 `line login` 讓 line-cli 自己登入時，完全不需要 LINE 電腦版。否則可以讀到最後一次同步的資料；傳送和下載時，line-cli 會自動啟動 LINE，最多等一分鐘。不想讓它自動啟動，設定環境變數 `LINECLI_NO_AUTOSTART=1`。
 
 ### `line` 指令突然沒有輸出就結束
 
@@ -338,6 +399,7 @@ LINE 更新時，它的更新程式會結束所有名為 `LINE.exe` 的程式，
 line-cli 使用你自己的 LINE 帳號。群組記事本和相簿存放在 LINE 伺服器。
 
 - 本機聊天資料庫只在記憶體中解密，讀取時保留硬碟上的原始資料庫。
+- 用 `line login` 登入時，每個帳號的登入資料和 line-cli 保存的聊天紀錄都加密存在 `%LOCALAPPDATA%\linecli`，只有你的 Windows 帳號能讀（macOS 存在 `~/Library/Application Support/linecli`，金鑰在登入鑰匙圈）。`line logout` 會在 LINE 伺服器登出該帳號並刪除登入資料；聊天紀錄可選擇保留（`--keep-history`：仍可閱讀，再次登入後接續）或一併刪除（`--delete-history`）。
 - `line send` 用 LINE 的 Letter Sealing 加密聊天訊息和檔案。照片和影片的預覽圖與原檔使用同一把金鑰，若要當成檔案傳送，可加 `--as-file`。
 - 只會連到 LINE 的伺服器和 GitHub，不會把資料傳給第三方。連到 GitHub 只是檢查新版本，設定 `LINECLI_NO_UPDATE_NOTIFIER=1` 可關閉。
 - 下載的檔案和 `--out` 的輸出是私人資料，請不要放進 git repo、雲端同步或共用資料夾。
@@ -345,10 +407,10 @@ line-cli 使用你自己的 LINE 帳號。群組記事本和相簿存放在 LINE
 
 ## 限制
 
-- 只支援 Windows。
+- 支援 Windows 和 macOS。macOS 上 line-cli 只能自己登入，不能讀取 Mac 版 LINE。
 - 只能傳送到 1 對 1 聊天和群組，不能傳送到社群。還不能傳貼圖。
-- 許多官方帳號無法傳送訊息。
-- 只讀得到這台電腦存下來的訊息。某個聊天沒有同步時，在 LINE 打開它再試一次。
+- 沒有使用 Letter Sealing 的聊天，例如許多官方帳號，文字會和 LINE app 一樣不加密傳送，也無法傳送檔案。
+- 使用 LINE 電腦版時，只讀得到這台電腦存下來的訊息；某個聊天沒有同步時，在 LINE 打開它再試一次。line-cli 自己登入時，每個聊天從最新的訊息開始保存。
 - 社群討論串的回覆只能用 `read` 讀取。
 - 社群裡的圖片、影片和語音無法下載。
 - LINE 伺服器上的檔案大約 7 天後過期。
@@ -359,7 +421,7 @@ line-cli 使用你自己的 LINE 帳號。群組記事本和相簿存放在 LINE
 line uninstall
 ```
 
-確認後會刪除 line-cli、PATH 上的項目、AI agent 的 skill，以及 `%LOCALAPPDATA%\linecli` 裡的金鑰快取、紀錄和下載的檔案，並檢查沒有殘留。LINE 和 LINE 的聊天資料不受影響。
+確認後會刪除 line-cli、PATH 上的項目、AI agent 的 skill，以及 `%LOCALAPPDATA%\linecli` 裡的金鑰快取、紀錄和下載的檔案，並檢查沒有殘留。macOS 上會刪除 `~/.local/bin/line`、`~/Library/Application Support/linecli` 和登入鑰匙圈中的金鑰。LINE 和 LINE 的聊天資料不受影響。
 
 只想移除 skill，請用 `line skill uninstall`。
 

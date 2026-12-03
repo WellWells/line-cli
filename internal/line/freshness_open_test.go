@@ -12,7 +12,7 @@ import (
 	"github.com/ncruces/go-sqlite3"
 )
 
-func cbcEncrypt(buf []byte, k key, iv [16]byte) {
+func cbcEncryptTest(buf []byte, k key, iv [16]byte) {
 	blk, _ := aes.NewCipher(k[:])
 	cipher.NewCBCEncrypter(blk, iv[:]).CryptBlocks(buf, buf)
 }
@@ -42,14 +42,14 @@ func writeEncryptedFakeDB(t *testing.T) (string, key) {
 		pg := append([]byte(nil), plain[(p-1)*ps:p*ps]...)
 		out := enc[(p-1)*ps : p*ps]
 		if p > 1 {
-			cbcEncrypt(pg, pageKey(master, uint32(p)), pageIV(uint32(p)))
+			cbcEncryptTest(pg, pageKey(master, uint32(p)), pageIV(uint32(p)))
 			copy(out, pg)
 			continue
 		}
 		// Page 1 keeps header bytes 16-24 in the clear and moves their
 		// ciphertext to bytes 8-16.
 		ct := pg[16:]
-		cbcEncrypt(ct, pageKey(master, 1), pageIV(1))
+		cbcEncryptTest(ct, pageKey(master, 1), pageIV(1))
 		copy(out[8:16], ct[:8])
 		copy(out[16:24], plain[16:24])
 		copy(out[24:], ct[8:])

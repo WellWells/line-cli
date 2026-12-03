@@ -90,6 +90,42 @@ func TestWatchEmitsARewrittenRowOnce(t *testing.T) {
 	}
 }
 
+// A recent message already there at the start is not new when LINE rewrites
+// it into a new row.
+func TestWatchSkipsARewriteOfWhatWasThere(t *testing.T) {
+	r := testReader(t)
+	execSQL(t, r, watchRow("410", group, alice, watchNow-1000, "before the start"))
+	var got []SearchHit
+	w, err := r.newWatcher(WatchOptions{Emit: func(h SearchHit) bool { got = append(got, h); return true }}, time.UnixMilli(watchNow))
+	if err != nil {
+		t.Fatal(err)
+	}
+	execSQL(t, r, "DELETE FROM _message WHERE _id='410'")
+	execSQL(t, r, watchRow("410", group, alice, watchNow-1000, "before the start"))
+	poll(t, w, r)
+	if len(got) != 0 {
+		t.Fatalf("got %+v", got)
+	}
+}
+
+// When the last row goes away, SQLite gives its rowid to the next row; that
+// message must still come out.
+func TestWatchFindsARowThatReusedARowid(t *testing.T) {
+	r, w, got := watchFixture(t, WatchOptions{})
+	execSQL(t, r, watchRow("501", group, alice, watchNow+1, "first"))
+	poll(t, w, r)
+	execSQL(t, r, "DELETE FROM _message WHERE _id='501'")
+	execSQL(t, r, watchRow("502", group, alice, watchNow+2, "second"))
+	poll(t, w, r)
+	if len(*got) != 2 || (*got)[1].ID != "502" {
+		t.Fatalf("got %+v", *got)
+	}
+	poll(t, w, r)
+	if len(*got) != 2 {
+		t.Fatalf("repeated: %d", len(*got))
+	}
+}
+
 // Scrolling back in LINE loads old history into new rows, and a reaction can
 // rewrite an old row; neither is a new message.
 func TestWatchSkipsOldHistory(t *testing.T) {

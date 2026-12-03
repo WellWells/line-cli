@@ -53,7 +53,7 @@ func (rc *runCtx) members(args []string) int {
 
 func (rc *runCtx) emitMembers(v []line.Member) int {
 	if !rc.text {
-		return rc.emit(list(v))
+		return emitList(rc, v)
 	}
 	for _, m := range v {
 		me := ""

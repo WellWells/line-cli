@@ -2,6 +2,9 @@ package cli
 
 import "github.com/WellWells/line-cli/internal/line"
 
+// getStatus is line.GetStatus; tests swap it out.
+var getStatus = line.GetStatus
+
 func (rc *runCtx) status(args []string) int {
 	fs := newFlags("status")
 	if err := parseArgs(fs, args); err != nil {
@@ -10,9 +13,12 @@ func (rc *runCtx) status(args []string) int {
 	if fs.NArg() > 0 {
 		return rc.fail(invalid("status takes no arguments"))
 	}
-	s, err := line.GetStatus()
+	s, err := getStatus()
 	if err != nil {
 		return rc.fail(err)
+	}
+	if rc.human {
+		return rc.humanStatus(s)
 	}
 	return rc.emit(s)
 }

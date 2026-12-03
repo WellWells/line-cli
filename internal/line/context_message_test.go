@@ -306,3 +306,19 @@ func TestContentTypeNamesCoverOutputs(t *testing.T) {
 		t.Error("link and notice are filters, not output types")
 	}
 }
+
+// A message sticker carries the words its sender typed in STK_MESSAGE; they
+// are what it says. STKTXT is always the placeholder [Sticker], and
+// STK_IMG_TXT is not text.
+func TestParseStickerShowsItsMessage(t *testing.T) {
+	for _, c := range []struct{ meta, want string }{
+		{`{"STKID":"1","STKPKGID":"2","STKVER":"1","STKTXT":"[Sticker]"}`, "[貼圖]"},
+		{`{"STKID":"1","STKOPT":"CT","STKTXT":"[Sticker]","STK_MESSAGE":"see you\ntomorrow"}`, "see you\ntomorrow"},
+		{`{"STKID":"1","STKOPT":"T","STK_IMG_TXT":"abc.def"}`, "[貼圖]"},
+	} {
+		m := parse(rawMessage{From: midA, ContentType: 7, Meta: c.meta})
+		if m.Type != "sticker" || m.Content == nil || *m.Content != c.want {
+			t.Errorf("%s: %s", c.meta, mustJSON(t, m))
+		}
+	}
+}

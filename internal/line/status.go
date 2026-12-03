@@ -14,6 +14,18 @@ type StaleChats struct {
 }
 
 type Status struct {
+	// Source is the account read: native (line-cli's own sign-in) or pc
+	// (LINE for PC's data). For a native one: its id, its name once it has
+	// synced, its email for a password login, and how it signed in (qr or
+	// password); signed_out when it is signed out with its history kept,
+	// ended when LINE ended its sign-in.
+	Source          string      `json:"source"`
+	Me              string      `json:"me,omitempty"`
+	Name            string      `json:"name,omitempty"`
+	Email           string      `json:"email,omitempty"`
+	Login           string      `json:"login,omitempty"`
+	SignedOut       bool        `json:"signed_out,omitempty"`
+	Ended           bool        `json:"ended,omitempty"`
 	LineRunning     bool        `json:"line_running"`
 	DBPath          string      `json:"db_path"`
 	DBSize          int64       `json:"db_size"`
@@ -29,25 +41,14 @@ type Status struct {
 // GetStatus reports whether LINE runs and how fresh the local database is.
 // It uses the cached key only; it never reads LINE's memory or the network.
 func GetStatus() (*Status, error) {
-	loc, err := Locate()
-	if err != nil {
-		return nil, err
+	return SelectProvider().Status()
+}
+
+func statusFiles(path string) *Status {
+	d := statDBFiles(path)
+	return &Status{
+		DBPath: path, DBSize: d.size, DBModifiedAt: fileTimeISO(d.modTime), WALModifiedAt: fileTimeISO(d.walMod),
 	}
-	s := &Status{DBPath: loc.MainEdb}
-	d := statDBFiles(loc.MainEdb)
-	s.DBSize, s.DBModifiedAt, s.WALModifiedAt = d.size, fileTimeISO(d.modTime), fileTimeISO(d.walMod)
-	running, perr := LineRunning()
-	switch {
-	case perr != nil:
-		s.Note = "Could not list processes to check for LINE."
-	case !running:
-		s.Note = "LINE is not running; the database only updates while LINE runs and syncs."
-	}
-	s.LineRunning = running
-	if err := s.fromDB(OpenCached); err != nil {
-		return nil, err
-	}
-	return s, nil
 }
 
 // fromDB fills the database fields through open, which yields a nil DB when no
@@ -69,6 +70,9 @@ func (s *Status) fromDB(open func() (*DB, error)) error {
 		db.Close()
 		if le, _ := AsError(err); attempt == 0 && (changed || le != nil && le.Code == ErrDBUnreadable && !le.schema) {
 			continue
+		}
+		if changed && err == nil {
+			return ChangedWhileRead()
 		}
 		return err
 	}
@@ -111,20 +115,6 @@ func fileTimeISO(t time.Time) string {
 	return t.Format("2006-01-02T15:04:05-07:00")
 }
 
-// LineRunning reports whether LINE is running: a LINE.exe whose program file
-// says it is LINE, so line-cli's own line.exe does not count. It lists
-// processes and reads program files' version information, never LINE's memory.
-func LineRunning() (bool, error) {
-	_, err := findLineProcess()
-	if err == nil {
-		return true, nil
-	}
-	if le, ok := AsError(err); ok && le.Code == ErrLineNotRunning {
-		return false, nil
-	}
-	return false, err
-}
-
 type dbFiles struct {
 	size            int64
 	modTime, walMod time.Time
@@ -146,18 +136,4 @@ func (d dbFiles) asOf() time.Time {
 		return d.walMod
 	}
 	return d.modTime
-}
-
-// StoppedDataAsOf returns the newest database or WAL modification time when
-// LINE.exe is not running, since the local data only changes while it runs.
-// It returns "" when LINE is running or its state cannot be told.
-func StoppedDataAsOf() string {
-	if running, err := LineRunning(); err != nil || running {
-		return ""
-	}
-	loc, err := Locate()
-	if err != nil {
-		return ""
-	}
-	return orElse(fileTimeISO(statDBFiles(loc.MainEdb).asOf()), "unknown")
 }

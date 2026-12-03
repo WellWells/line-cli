@@ -5,7 +5,6 @@ import (
 	"slices"
 	"sort"
 	"strconv"
-	"strings"
 	"time"
 )
 
@@ -106,11 +105,6 @@ func saneLimit(v, fallback int) int {
 	return v
 }
 
-func escapeLike(v string) string {
-	r := strings.NewReplacer(`\`, `\\`, `%`, `\%`, `_`, `\_`)
-	return r.Replace(v)
-}
-
 // Load the local time zone before any query runs. Without this, the first
 // tsToIso loads it from the registry while a statement is open, and read
 // --around on a large chat then crashes the Go runtime in most runs started by
@@ -131,6 +125,16 @@ func tsToIso(ms int64) string {
 		t = ms * 1000
 	}
 	return time.UnixMilli(t).Format("2006-01-02T15:04:05-07:00")
+}
+
+// unixMs is a stored time in Unix milliseconds, as tsToIso reads it (some
+// tables store seconds). Rows keep it to be ordered finer than their text
+// time, which has whole seconds.
+func unixMs(ts int64) int64 {
+	if ts != 0 && ts <= 1_000_000_000_000 {
+		return ts * 1000
+	}
+	return ts
 }
 
 func displayName(name, overridden string) string {
@@ -242,10 +246,13 @@ func IsChatTypeFilter(s string) bool { return isChatTypeFilter(s) }
 func ChatTypeNames() []string { return slices.Clone(chatTypes) }
 
 type ChatSummary struct {
+	// Account names the account the row comes from, with --account all.
+	Account       string `json:"account,omitempty"`
 	ChatID        string `json:"chat_id"`
 	Name          string `json:"name"`
 	Type          string `json:"type"`
 	LastMessageAt string `json:"last_message_at,omitempty"`
+	LastMessageMs int64  `json:"-"` // LastMessageAt in Unix milliseconds
 	ParentChatID  string `json:"parent_chat_id,omitempty"`
 	MemberCount   int    `json:"member_count,omitempty"`
 	Hidden        bool   `json:"hidden,omitempty"`
@@ -254,6 +261,8 @@ type ChatSummary struct {
 }
 
 type ContactSummary struct {
+	// Account names the account the row comes from, with --account all.
+	Account     string `json:"account,omitempty"`
 	ContactID   string `json:"contact_id"`
 	DisplayName string `json:"display_name"`
 	IsMe        bool   `json:"is_me,omitempty"`
@@ -277,6 +286,7 @@ type Message struct {
 	Title         string        `json:"title,omitempty"`
 	Description   string        `json:"description,omitempty"`
 	SentAt        string        `json:"sent_at,omitempty"`
+	SentMs        int64         `json:"-"` // SentAt in Unix milliseconds
 	FromMe        bool          `json:"from_me,omitempty"`
 	OriginalType  string        `json:"original_type,omitempty"`
 	Event         string        `json:"event,omitempty"`
@@ -334,6 +344,8 @@ type Album struct {
 }
 
 type SearchHit struct {
+	// Account names the account the row comes from, with --account all.
+	Account  string `json:"account,omitempty"`
 	ChatID   string `json:"chat_id"`
 	ChatName string `json:"chat_name"`
 	ChatType string `json:"chat_type"`
@@ -341,6 +353,8 @@ type SearchHit struct {
 }
 
 type UnreadChat struct {
+	// Account names the account the row comes from, with --account all.
+	Account        string    `json:"account,omitempty"`
 	ChatID         string    `json:"chat_id"`
 	Name           string    `json:"name"`
 	Type           string    `json:"type"`
@@ -351,6 +365,7 @@ type UnreadChat struct {
 	Boundary       string    `json:"boundary"`
 	Stale          bool      `json:"stale"`
 	LastActivityAt string    `json:"last_activity_at,omitempty"`
+	LastActivityMs int64     `json:"-"` // LastActivityAt in Unix milliseconds
 	NewestStoredAt string    `json:"newest_stored_at,omitempty"`
 	Muted          bool      `json:"muted"`
 	Hidden         bool      `json:"hidden,omitempty"`

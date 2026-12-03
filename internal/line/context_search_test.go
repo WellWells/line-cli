@@ -279,3 +279,54 @@ func TestReadMessageRowColumns(t *testing.T) {
 		t.Errorf("row: %s", mustJSON(t, m))
 	}
 }
+
+// A link preview list holding a bare string is skipped, not a failed search.
+func TestSearchSkipsLinkPreviewThatIsNotAnObject(t *testing.T) {
+	r := newTestReader(t, []testRow{
+		{id: "a", at: 1000, text: "plain", preview: `{"urlPreview":["none"]}`},
+		{id: "b", at: 2000, text: "needle"},
+		{id: "c", at: 3000, text: "https://example.invalid", preview: `{"urlPreview":"none"}`},
+	})
+	if got := hitIDs(t, r, SearchOptions{Query: "needle"}); !reflect.DeepEqual(got, []string{"b"}) {
+		t.Fatalf("got %v", got)
+	}
+	if got := hitIDs(t, r, SearchOptions{ContentType: "url"}); !reflect.DeepEqual(got, []string{"c"}) {
+		t.Fatalf("--type url got %v", got)
+	}
+}
+
+// find-file matches the decoded name with search's folding, and leaves out a
+// file that was unsent.
+func TestFindFileMatchesDecodedNamesAndSkipsUnsent(t *testing.T) {
+	r := newTestReader(t, []testRow{
+		{id: "f1", at: 1000, ct: 14, info: `{"fileName":"CAFÉ.pdf"}`},
+		{id: "f2", at: 2000, ct: 14, info: `{"fileName":"\u5831\u544a.PDF"}`},
+		{id: "f3", at: 3000, ct: 14, attr: 1, meta: `{"FILE_NAME":"sample.pdf"}`},
+	})
+	find := func(q, ext string) []string {
+		t.Helper()
+		hits, err := r.FindFile(FindFileOptions{Query: q, Ext: ext})
+		if err != nil {
+			t.Fatal(err)
+		}
+		out := []string{}
+		for _, h := range hits {
+			out = append(out, h.ID)
+		}
+		sort.Strings(out)
+		return out
+	}
+	for _, c := range []struct {
+		q, ext string
+		want   []string
+	}{
+		{"café", "", []string{"f1"}},
+		{"報告", "", []string{"f2"}},
+		{"", "pdf", []string{"f1", "f2"}},
+		{"sample", "", []string{}},
+	} {
+		if got := find(c.q, c.ext); !reflect.DeepEqual(got, c.want) {
+			t.Errorf("find %q %q = %v, want %v", c.q, c.ext, got, c.want)
+		}
+	}
+}

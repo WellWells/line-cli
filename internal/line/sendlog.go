@@ -3,6 +3,7 @@ package line
 import (
 	"bufio"
 	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
 	"time"
@@ -20,8 +21,13 @@ const resultPending = "PENDING"
 // hash of the text; never the text itself.
 type sendLogEntry struct {
 	Time string `json:"time"`
-	To   string `json:"to"`
-	// Action and MessageID name a reaction or unsend, which has no text.
+	// Account is the account that sent; entries from before it was logged
+	// have none and count for every account.
+	Account string `json:"account,omitempty"`
+	To      string `json:"to"`
+	// Action is the kind of write: "" for a text message, actionFile for a
+	// file, else a reaction, unsend or notes, albums or polls write.
+	// MessageID names the message or item it acts on.
 	Action          string `json:"action,omitempty"`
 	MessageID       string `json:"message_id,omitempty"`
 	SHA256          string `json:"sha256"`
@@ -60,6 +66,36 @@ func duplicateErrorFor(dup sendLogEntry, what, check string) error {
 
 func sendLogPath() string { return filepath.Join(storeDir(), "send-log.jsonl") }
 
+// lockSendLog takes an exclusive lock on send.lock, waiting up to 10 s. The
+// system releases it when the file closes or the process dies, so an
+// interrupted send never leaves it stuck.
+func lockSendLog() (func(), error) {
+	return lockFile(filepath.Join(storeDir(), "send.lock"))
+}
+
+// actionFile is the Action of a file message.
+const actionFile = "file"
+
+// sendKey says which logged writes count as the same one: the same account,
+// chat and kind of write, with the same hash.
+type sendKey struct{ account, to, action, sum string }
+
+func (e sendLogEntry) key() sendKey { return sendKey{e.Account, e.To, e.Action, e.SHA256} }
+
+// matches reports whether e is a write of k. An entry from before accounts
+// were logged counts for every account, and as a text and a file message
+// alike when it has no action.
+func (k sendKey) matches(e sendLogEntry) bool {
+	if e.To != k.to || e.SHA256 != k.sum {
+		return false
+	}
+	legacy := e.Account == ""
+	if !legacy && k.account != "" && e.Account != k.account {
+		return false
+	}
+	return e.Action == k.action || legacy && e.Action == "" && k.action == actionFile
+}
+
 func appendSendLog(e sendLogEntry) error {
 	if e.Time == "" {
 		e.Time = time.Now().Format(time.RFC3339)
@@ -71,24 +107,41 @@ func appendSendLog(e sendLogEntry) error {
 	if err := os.MkdirAll(storeDir(), 0o700); err != nil {
 		return err
 	}
-	f, err := os.OpenFile(sendLogPath(), os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o600)
+	f, err := os.OpenFile(sendLogPath(), os.O_CREATE|os.O_RDWR|os.O_APPEND, 0o600)
 	if err != nil {
 		return err
 	}
-	if _, err := f.Write(append(b, '\n')); err != nil {
+	// A line cut short when a process died has no newline; end it first,
+	// or this entry would join it and be lost.
+	line := append(b, '\n')
+	if st, err := f.Stat(); err == nil && st.Size() > 0 {
+		last := make([]byte, 1)
+		if _, err := f.ReadAt(last, st.Size()-1); err != nil {
+			f.Close()
+			return err
+		}
+		if last[0] != '\n' {
+			line = append([]byte{'\n'}, line...)
+		}
+	}
+	if _, err := f.Write(line); err != nil {
 		f.Close()
 		return err
 	}
 	return f.Close()
 }
 
-// recentDuplicate returns the newest logged send of the same text to the same
-// chat within duplicateWindow that was, or may have been, delivered. A line
-// with an outcome replaces the PENDING line of the same client_message_id.
-func recentDuplicate(to, sum string, now time.Time) (sendLogEntry, bool) {
+// recentDuplicate returns the newest logged write of k within
+// duplicateWindow that was, or may have been, delivered. A line with an
+// outcome replaces the PENDING line of the same client_message_id. A log it
+// cannot read is an error: a send must not go out unchecked.
+func recentDuplicate(k sendKey, now time.Time) (sendLogEntry, bool, error) {
 	f, err := os.Open(sendLogPath())
+	if errors.Is(err, os.ErrNotExist) {
+		return sendLogEntry{}, false, nil
+	}
 	if err != nil {
-		return sendLogEntry{}, false
+		return sendLogEntry{}, false, err
 	}
 	defer f.Close()
 	var entries []sendLogEntry
@@ -97,7 +150,9 @@ func recentDuplicate(to, sum string, now time.Time) (sendLogEntry, bool) {
 	sc.Buffer(make([]byte, 0, 4096), 1<<20)
 	for sc.Scan() {
 		var e sendLogEntry
-		if json.Unmarshal(sc.Bytes(), &e) != nil || e.To != to || e.SHA256 != sum {
+		// A line cut short when a process died is skipped; appendSendLog
+		// keeps it from swallowing the next one.
+		if json.Unmarshal(sc.Bytes(), &e) != nil || !k.matches(e) {
 			continue
 		}
 		if i, ok := byClient[e.ClientMessageID]; ok && e.ClientMessageID != "" {
@@ -106,6 +161,9 @@ func recentDuplicate(to, sum string, now time.Time) (sendLogEntry, bool) {
 		}
 		byClient[e.ClientMessageID] = len(entries)
 		entries = append(entries, e)
+	}
+	if err := sc.Err(); err != nil {
+		return sendLogEntry{}, false, err
 	}
 	var hit sendLogEntry
 	found := false
@@ -119,7 +177,14 @@ func recentDuplicate(to, sum string, now time.Time) (sendLogEntry, bool) {
 		}
 		hit, found = e, true
 	}
-	return hit, found
+	return hit, found, nil
+}
+
+// dryRunDuplicate is recentDuplicate for a preview, which only warns: a log
+// it cannot read finds nothing.
+func dryRunDuplicate(k sendKey) (sendLogEntry, bool) {
+	e, ok, err := recentDuplicate(k, time.Now())
+	return e, ok && err == nil
 }
 
 // claimSend re-checks the duplicate guard and logs e as PENDING under a lock,
@@ -137,7 +202,11 @@ func claimSendFor(e sendLogEntry, allowDuplicate bool, dupErr func(sendLogEntry)
 	}
 	defer unlock()
 	if !allowDuplicate {
-		if dup, ok := recentDuplicate(e.To, e.SHA256, time.Now()); ok {
+		dup, ok, err := recentDuplicate(e.key(), time.Now())
+		if err != nil {
+			return &Error{Code: ErrSendFailed, Message: "not sent: could not read the send log, which guards against sending twice: " + err.Error()}
+		}
+		if ok {
 			return dupErr(dup)
 		}
 	}

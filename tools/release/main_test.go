@@ -70,6 +70,30 @@ func TestInsertSectionKeepsIntroOnTop(t *testing.T) {
 	}
 }
 
+// A section written by hand under "## Unreleased" is the release's notes,
+// in place of the ones made from the commits, and leaves no heading behind.
+func TestTakeUnreleased(t *testing.T) {
+	log := "# Changelog\n\nIntro.\n\n## Unreleased\n\n### Features\n\n- by hand\n\n## 1.0.0 - 2026-11-05 22:40\n\n- First release\n"
+	body, rest := takeUnreleased(log)
+	if body != "### Features\n\n- by hand\n" {
+		t.Fatalf("body %q", body)
+	}
+	if rest != "# Changelog\n\nIntro.\n\n## 1.0.0 - 2026-11-05 22:40\n\n- First release\n" {
+		t.Fatalf("rest %q", rest)
+	}
+	if v, err := topVersion(log); err != nil || v != (version{1, 0, 0}) {
+		t.Fatalf("topVersion with an Unreleased section = %s, %v", v, err)
+	}
+	for _, s := range []string{
+		"# Changelog\n\n## 1.0.0 - 2026-11-05 22:40\n\n- First release\n",
+		"# Changelog\n\n## Unreleased\n\n## 1.0.0 - 2026-11-05 22:40\n\n- First release\n",
+	} {
+		if body, rest := takeUnreleased(s); body != "" || rest != s {
+			t.Errorf("%q: body %q, rest %q", s, body, rest)
+		}
+	}
+}
+
 func TestNotesGroupCommitsByType(t *testing.T) {
 	got := notes([]commit{
 		{"a1", "fix(read): fix paging"},
@@ -310,5 +334,24 @@ func TestReleaseInGitRepo(t *testing.T) {
 	}
 	if got := read(versionFile); !strings.Contains(got, "const release = \"1.1.1\"\n") {
 		t.Fatalf("%s:\n%s", versionFile, got)
+	}
+
+	// Notes written by hand under "## Unreleased" replace the commit lines,
+	// in the changelog and the tag, and the heading is gone after.
+	commitAs("feat(chat): an internal-sounding subject")
+	write(changelogFile, strings.Replace(read(changelogFile), "# Changelog\n\n", "# Changelog\n\n## Unreleased\n\n### Features\n\n- Written by hand\n\n", 1))
+	gitT("commit", "-q", "-am", "docs(changelog): notes for 1.2.0")
+	if out, err := release("-n", "minor"); err != nil || !strings.Contains(out, "## 1.2.0 - ") || !strings.Contains(out, "- Written by hand\n") || strings.Contains(out, "internal-sounding") {
+		t.Fatalf("dry run with notes by hand: %v\n%s", err, out)
+	}
+	if _, err := release("minor"); err != nil {
+		t.Fatal(err)
+	}
+	log = read(changelogFile)
+	if !strings.HasPrefix(log, "# Changelog\n\n## 1.2.0 - ") || !strings.Contains(log, "- Written by hand\n\n## 1.1.1 - ") || strings.Contains(log, "Unreleased") || strings.Contains(log, "internal-sounding") {
+		t.Fatalf("%s:\n%s", changelogFile, log)
+	}
+	if msg := gitT("tag", "-l", "--format=%(contents)", "v1.2.0"); !strings.Contains(msg, "- Written by hand") || strings.Contains(msg, "internal-sounding") {
+		t.Fatalf("tag message:\n%s", msg)
 	}
 }

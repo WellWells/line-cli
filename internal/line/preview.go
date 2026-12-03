@@ -1,6 +1,8 @@
 package line
 
 import (
+	"bytes"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -31,12 +33,34 @@ type PreviewOptions struct {
 	UntilTs int64
 	Limit   int
 	OutDir  string
+	Notify  func(string)
 }
 
-// openChatMediaNote explains why open-chat (Square) media can never be recovered:
-// those rows carry no keyMaterial and no SID/OID, and their cached thumbnails are
-// encrypted with a client-wide key instead of a per-message one.
-const openChatMediaNote = "open-chat media: LINE stores no per-message key or server object id for it on this PC, so line-cli cannot recover it; view it in LINE"
+// previewSource, when set (full edition), fetches a preview LINE for PC has
+// not cached from LINE's server; for a native login nothing is cached. It
+// returns a getter for (sid, oid, message id) or why there is none.
+var previewSource func(p Provider, notify func(string)) (func(sid, oid, messageID string) ([]byte, string), error)
+
+// previewAddress, when set (full edition), fetches the preview an official
+// account gave by address (PREVIEW_URL): its images are not sealed and have
+// no object on LINE's file server. It returns why it cannot.
+var previewAddress func(addr string) ([]byte, string)
+
+// officialAddress is the address key of meta holds when an official account
+// sent the message in its own chat, else "": anyone else could name any
+// address.
+func officialAddress(chatType, chatID, from string, meta map[string]any, key string) string {
+	if chatType != "official" || from != chatID {
+		return ""
+	}
+	return metaString(meta, key)
+}
+
+// openChatMediaNote explains why preview cannot show open-chat (Square)
+// media: its cached thumbnails are encrypted with a client-wide key instead of
+// a per-message one. download fetches it from LINE's server, where it is not
+// sealed.
+const openChatMediaNote = "open-chat media: its cached preview cannot be opened; download fetches the media from LINE's server"
 
 // isOpenChatMessage reports whether _toType marks an open chat (4) or one of its threads (7).
 func isOpenChatMessage(toType int64) bool { return toType == 4 || toType == 7 }
@@ -84,7 +108,7 @@ func (r *Reader) Preview(opt PreviewOptions) ([]PreviewResult, error) {
 	if newest {
 		order = "DESC"
 	}
-	sql := "SELECT _id,_from,_toType,_contentType,_contentInfo,_createdTime FROM _message WHERE " +
+	sql := "SELECT _id,_from,_toType,_contentType,_contentInfo,_createdTime,_contentMetadata FROM _message WHERE " +
 		strings.Join(where, " AND ") + " ORDER BY _createdTime " + order + " LIMIT ?"
 	st, err := r.query(sql, append(params, saneLimit(opt.Limit, DefaultPreviewLimit))...)
 	if err != nil {
@@ -102,11 +126,15 @@ func (r *Reader) Preview(opt PreviewOptions) ([]PreviewResult, error) {
 		open  bool
 		km    string
 		thumb string
+		sid   string
+		oid   string
+		addr  string // an official account's address for the preview
 	}
 	var rows []row
 	for st.Step() {
 		from := st.ColumnText(1)
 		ci := parseMeta(st.ColumnText(4))
+		meta := parseMeta(st.ColumnText(6))
 		rows = append(rows, row{
 			res: PreviewResult{
 				ID:       st.ColumnText(0),
@@ -122,6 +150,9 @@ func (r *Reader) Preview(opt PreviewOptions) ([]PreviewResult, error) {
 			open:  isOpenChatMessage(st.ColumnInt64(2)),
 			km:    metaString(ci, "keyMaterial"),
 			thumb: metaString(ci, "thumbPath"),
+			sid:   metaString(meta, "SID"),
+			oid:   metaString(meta, "OID"),
+			addr:  officialAddress(info.typ, chatID, from, meta, "PREVIEW_URL"),
 		})
 	}
 	if err := stepErr(st); err != nil {
@@ -132,16 +163,41 @@ func (r *Reader) Preview(opt PreviewOptions) ([]PreviewResult, error) {
 	}
 
 	out := make([]PreviewResult, 0, len(rows))
-	madeDir := false
+	var dest *os.Root
+	defer func() {
+		if dest != nil {
+			dest.Close()
+		}
+	}()
+	// A native login has no cached thumbnails: fetch them from LINE's server.
+	var fetch func(sid, oid, messageID string) ([]byte, string)
+	var fetchErr error
+	fetched := false
+	remote := func() bool {
+		if !fetched {
+			fetched = true
+			if r.db.IsNative() && previewSource != nil {
+				fetch, fetchErr = previewSource(r.Provider(), opt.Notify)
+			}
+		}
+		return fetch != nil
+	}
 	for _, rw := range rows {
 		res := rw.res
+		online := rw.thumb == "" && rw.km != "" && rw.sid != "" && rw.oid != "" && !rw.open && rw.ct != 14 && remote()
+		direct := rw.thumb == "" && rw.km == "" && rw.addr != "" && rw.ct != 14 && previewAddress != nil
 		switch {
+		case direct:
 		case rw.open:
 			res.Status = "unsupported"
 			res.Note = openChatMediaNote
 		case rw.ct == 14:
 			res.Status = "server_only"
 			res.Note = "file is not cached locally; only on LINE's server"
+		case online:
+		case fetchErr != nil && rw.thumb == "":
+			res.Status = "not_cached"
+			res.Note = "could not fetch the preview from LINE: " + fetchErr.Error()
 		case rw.thumb == "" || rw.km == "":
 			res.Status = "not_cached"
 			res.Note = "no cached thumbnail on this PC"
@@ -150,35 +206,63 @@ func (r *Reader) Preview(opt PreviewOptions) ([]PreviewResult, error) {
 			out = append(out, res)
 			continue
 		}
-		blob, err := os.ReadFile(rw.thumb)
-		if err != nil {
+		var blob []byte
+		if direct {
+			var herr string
+			if blob, herr = previewAddress(rw.addr); herr != "" {
+				res.Status = "not_cached"
+				res.Note = "could not fetch the preview: " + herr
+				out = append(out, res)
+				continue
+			}
+		} else if online {
+			var herr string
+			if blob, herr = fetch(rw.sid, rw.oid, res.ID); herr != "" {
+				res.Status = "not_cached"
+				res.Note = "could not fetch the preview from LINE: " + herr
+				out = append(out, res)
+				continue
+			}
+		} else if blob, err = r.db.readThumbnail(rw.thumb); err != nil {
 			res.Status = "not_cached"
-			res.Note = "thumbnail evicted from cache"
+			res.Note = "thumbnail unavailable in the local cache"
 			out = append(out, res)
 			continue
 		}
-		plain, err := decryptE2EEFile(rw.km, blob)
-		if err != nil {
-			res.Status = "not_cached"
-			res.Note = "decrypt failed: " + err.Error()
+		plain := blob // an official account's preview is not sealed
+		if !direct {
+			if plain, err = decryptE2EEFile(rw.km, blob); err != nil {
+				res.Status = "not_cached"
+				res.Note = "decrypt failed: " + err.Error()
+				out = append(out, res)
+				continue
+			}
+		}
+		name := previewFileName(res.SentAt, res.ID, plain)
+		if !filepath.IsLocal(name) || filepath.Base(name) != name {
+			res.Status = "write_failed"
+			res.Note = "invalid preview filename"
 			out = append(out, res)
 			continue
 		}
-		if !madeDir {
+		if dest == nil {
 			if err := os.MkdirAll(outDir, 0o700); err != nil {
 				return nil, &Error{Code: ErrInvalidArgument, Message: "cannot create output directory: " + err.Error()}
 			}
-			madeDir = true
+			dest, err = os.OpenRoot(outDir)
+			if err != nil {
+				return nil, &Error{Code: ErrInvalidArgument, Message: "cannot open output directory: " + err.Error()}
+			}
 		}
-		dst := filepath.Join(outDir, previewFileName(res.SentAt, res.ID, plain))
-		if err := os.WriteFile(dst, plain, 0o600); err != nil {
+		saved, err := saveInRoot(dest, name, plain)
+		if err != nil {
 			res.Status = "write_failed"
 			res.Note = "write failed: " + err.Error()
 			out = append(out, res)
 			continue
 		}
 		res.Status = "saved"
-		res.SavedAs = dst
+		res.SavedAs = filepath.Join(outDir, saved)
 		res.Bytes = len(plain)
 		if rw.ct == 2 {
 			res.Note = "video poster thumbnail (not the full clip)"
@@ -186,6 +270,55 @@ func (r *Reader) Preview(opt PreviewOptions) ([]PreviewResult, error) {
 		out = append(out, res)
 	}
 	return out, nil
+}
+
+// saveInRoot writes plain as name in root and returns the name it got. A file
+// already there is never written through, since it may be a hard link to a
+// file elsewhere: it is reused when it holds these bytes, else left alone
+// beside a new "name (2).ext".
+func saveInRoot(root *os.Root, name string, plain []byte) (string, error) {
+	ext := filepath.Ext(name)
+	stem := strings.TrimSuffix(name, ext)
+	for n := uint32(1); ; n++ {
+		path := name
+		if n > 1 {
+			path = stem + " (" + itoa(n) + ")" + ext
+		}
+		f, err := root.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
+		if errors.Is(err, os.ErrExist) {
+			if st, serr := root.Lstat(path); serr == nil && !st.Mode().IsRegular() {
+				return "", errors.New(path + " is in the way and is not a file")
+			}
+			if old, rerr := root.ReadFile(path); rerr == nil && bytes.Equal(old, plain) {
+				return path, nil
+			}
+			continue
+		}
+		if err != nil {
+			return "", err
+		}
+		_, err = f.Write(plain)
+		if cerr := f.Close(); err == nil {
+			err = cerr
+		}
+		if err != nil {
+			root.Remove(path)
+			return "", err
+		}
+		return path, nil
+	}
+}
+
+func (db *DB) readThumbnail(name string) ([]byte, error) {
+	if db.mediaRoot == "" {
+		return os.ReadFile(name)
+	}
+	root, err := os.OpenRoot(db.mediaRoot)
+	if err != nil {
+		return nil, err
+	}
+	defer root.Close()
+	return root.ReadFile(name)
 }
 
 // absOutDir returns dir (or fallback when dir is empty) as an absolute path, so

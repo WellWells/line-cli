@@ -73,7 +73,7 @@ func (r *Reader) loadChats() ([]chatRow, error) {
 		last := max(st.ColumnInt64(1), st.ColumnInt64(2))
 		at[id] = len(rows)
 		rows = append(rows, chatRow{ChatSummary: ChatSummary{
-			ChatID: id, Name: info.name, Type: info.typ, LastMessageAt: tsToIso(last),
+			ChatID: id, Name: info.name, Type: info.typ, LastMessageAt: tsToIso(last), LastMessageMs: unixMs(last),
 			ParentChatID: info.parent, MemberCount: r.maps.members[id],
 		}, alt: info.alt, lastMs: last})
 	}); err != nil {

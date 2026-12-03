@@ -40,6 +40,18 @@ func TestParseTimeIntegerForms(t *testing.T) {
 	}
 }
 
+// 0 is no bound, so an --until at the epoch is refused rather than ignored.
+func TestParseRangeRefusesUntilAtTheEpoch(t *testing.T) {
+	for _, until := range []string{"1970-01-01T00:00:00Z", "1969-12-31T23:00:00Z"} {
+		if _, _, err := parseRange("", until); err == nil || !strings.Contains(err.Error(), "INVALID_ARGUMENT") {
+			t.Errorf("--until %s accepted: %v", until, err)
+		}
+	}
+	if st, _, err := parseRange("1970-01-01T00:00:00Z", ""); err != nil || st != 0 {
+		t.Errorf("--since at the epoch: %d %v", st, err)
+	}
+}
+
 func outWithActive(t *testing.T) *runCtx {
 	t.Helper()
 	runMu.Lock()
@@ -224,7 +236,7 @@ func TestHelpDocumentsOutputTrack(t *testing.T) {
 	if i := strings.Index(strings.Join(names, " "), "find-file stats "); i < 0 {
 		t.Errorf("stats does not follow find-file: %v", names)
 	}
-	if strings.Join(doc.Global, " ") != "--text --compact --jsonl --ids --out" {
+	if strings.Join(doc.Global, " ") != "--text --compact --jsonl --ids --out"+byEdition(" --account", "") {
 		t.Errorf("global_flags must stay bare flag names: %q", doc.Global)
 	}
 	global := strings.Join(doc.GlobalDocs, " ")
@@ -242,8 +254,8 @@ func TestHelpDocumentsOutputTrack(t *testing.T) {
 		t.Error("time format lacks YYYYMMDD or milliseconds")
 	}
 	for name, wants := range map[string][]string{
-		"preview":   {"default 50", "unsupported", "write_failed", "chat_id", "note", "LOCALAPPDATA", "newest"},
-		"download":  {"unsupported", "write_failed", "chat_id", "LOCALAPPDATA", "voice", "newest"},
+		"preview":   {"default 50", "unsupported", "write_failed", "chat_id", "note", storeDoc, "newest"},
+		"download":  {"unsupported", "write_failed", "chat_id", storeDoc, "voice", "newest"},
 		"find-file": {"--until", "--chat-type", "--order", "local_path"},
 		"stats":     {"--by", "--include-events", "group_count", "--limit does not apply"},
 	} {

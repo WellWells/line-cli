@@ -17,7 +17,7 @@ import (
 func TestZipHasFilesInOrder(t *testing.T) {
 	mtime := time.Date(2026, 1, 2, 3, 4, 6, 0, time.UTC)
 	var buf bytes.Buffer
-	if err := writeZip(&buf, []file{{"bin/linecli.exe", []byte("BIN")}, {"README.md", []byte("hi")}}, mtime); err != nil {
+	if err := writeZip(&buf, []file{{Name: "bin/linecli.exe", Data: []byte("BIN")}, {Name: "README.md", Data: []byte("hi")}}, mtime); err != nil {
 		t.Fatal(err)
 	}
 	zr, err := zip.NewReader(bytes.NewReader(buf.Bytes()), int64(buf.Len()))

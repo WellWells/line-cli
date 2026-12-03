@@ -361,3 +361,24 @@ func TestFillStatus(t *testing.T) {
 		t.Errorf("stale_chats %+v", s.StaleChats)
 	}
 }
+
+// Messages in the same millisecond are told apart by id: the one after the
+// read marker is unread, the one before the first unread is not.
+func TestUnreadBoundaryInTheSameMillisecond(t *testing.T) {
+	r := newFakeReader(t)
+	f := fakeDB{t, r.db.conn}
+	f.msg("u0000000005", "10", 7, "")
+	f.msg("u0000000005", "11", 7, "")
+	f.chat("u0000000005", 1, "", "10", "11", at(7), at(7))
+	f.msg("u0000000006", "20", 7, "")
+	f.msg("u0000000006", "21", 7, "")
+	f.msg("u0000000006", "22", 7, "")
+	f.chat("u0000000006", 2, "21", "", "22", at(7), at(7))
+	got := unreadByID(t, r, UnreadOptions{})
+	if u := got["u0000000005"]; u.Boundary != BoundaryReadMarker || u.AvailableCount != 1 || u.MissingCount != 0 || msgIDs(u.Messages) != "11 " {
+		t.Errorf("read marker: %+v", u)
+	}
+	if u := got["u0000000006"]; u.Boundary != BoundaryFirstUnread || u.AvailableCount != 2 || msgIDs(u.Messages) != "21 22 " {
+		t.Errorf("first unread: %+v", u)
+	}
+}

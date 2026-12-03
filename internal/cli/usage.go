@@ -35,7 +35,7 @@ const (
 
 var groupTitles = [][2]string{
 	{"Read (read-only)", "讀取（唯讀）"},
-	{"Online (download, react, unsend and send need LINE running)", "連網（執行 download、react、unsend、send 時需要開啟 LINE）"},
+	{"Online (with LINE for PC as the source, LINE must be running)", "連網（來源是 LINE 電腦版時，需要開著 LINE）"},
 	{"Setup", "設定"},
 }
 
@@ -64,7 +64,7 @@ var (
 )
 
 func humanCmds() []humanCmd {
-	return []humanCmd{
+	return withHumanFormats(withBuildHuman([]humanCmd{
 		{name: "help", group: -1, args: "[command]",
 			short: [2]string{"Show help", "顯示說明"},
 			usage: []string{"help [command|topic] [--json]"},
@@ -73,7 +73,7 @@ func humanCmds() []humanCmd {
 		{name: "status", group: groupRead,
 			short: [2]string{"Check whether LINE is running and how current the local data is", "檢查 LINE 是否正在執行，以及本機資料是否最新"},
 			usage: []string{"status"},
-			long:  [2]string{"Show whether LINE is running, when its data was last written, the time span of the messages on this PC, and chats LINE has not synced yet.", "顯示 LINE 是否在執行、資料最後寫入的時間、本機訊息的時間範圍，以及 LINE 還沒同步的聊天室。"}},
+			long:  [2]string{"Show whether LINE is running, the active account's local database timestamps, its stored message span, and chats with missing activity.", "顯示 LINE 是否在執行、目前帳號的本機資料庫寫入時間、已保存的訊息範圍和還有訊息未同步的聊天室。"}},
 		{name: "chats", group: groupRead, args: "[name|id]",
 			short: [2]string{"List chats and their chat_id", "列出聊天室與 chat_id"},
 			usage: []string{"chats [name|id] [--chat-type TYPE] [--limit N]"},
@@ -141,16 +141,17 @@ func humanCmds() []humanCmd {
 		{name: "preview", group: groupRead, args: "<chat>",
 			short: [2]string{"Save cached images and video thumbnails", "存下本機快取的圖片與影片縮圖"},
 			usage: []string{"preview <chat> [--since TIME] [--until TIME] [--limit N] [--out DIR]"},
-			long:  [2]string{"Save the images and video thumbnails LINE cached on this PC, decrypted, without going online. For full size, use download.", "把 LINE 快取在這台電腦的圖片與影片縮圖解密存檔，不連網。要原尺寸請用 download。"},
+			long: [2]string{"Save the images and video thumbnails LINE cached on this PC, decrypted, without going online. " + inFull("With a line-cli login nothing is cached, so the thumbnails come from LINE's server. ") + "For full size, use download.",
+				"把 LINE 快取在這台電腦的圖片與影片縮圖解密存檔，不連網。" + inFull("使用 line-cli 自己的登入時沒有本機快取，縮圖改從 LINE 伺服器取得。") + "要原尺寸請用 download。"},
 			flags: []humanFlag{flagSince, flagUntil, humanLimit([2]string{"images", "張"}, line.DefaultPreviewLimit),
-				{"--out DIR", [2]string{`Save to DIR (default %LOCALAPPDATA%\linecli\media)`, `存到 DIR（預設 %LOCALAPPDATA%\linecli\media）`}}}},
+				{"--out DIR", [2]string{"Save to DIR (default " + storePath("media") + ")", "存到 DIR（預設 " + storePath("media") + "）"}}}},
 		{name: "download", group: groupOnline, args: "<chat>",
 			short: [2]string{"Download shared files (--media adds images, videos, voice)", "下載分享的檔案（--media 包含原圖、影片、語音）"},
 			usage: []string{"download <chat> [--since TIME] [--until TIME] [--limit N] [--out DIR] [--media]", "download --id <id> [--out DIR]"},
 			long:  [2]string{"Download a chat's shared files from LINE's server, decrypted. Files expire about 7 days after they were sent.", "從 LINE 伺服器下載聊天室分享的檔案並解密存檔。檔案大約在傳送 7 天後過期。"},
 			flags: []humanFlag{{"--id <id>", [2]string{"Just this message's file, image, video or voice message", "只下載這則訊息的檔案、圖片、影片或語音"}},
 				flagSince, flagUntil, humanLimit([2]string{"files", "個檔案"}, line.DefaultDownloadLimit),
-				{"--out DIR", [2]string{`Save to DIR (default %LOCALAPPDATA%\linecli\downloads)`, `存到 DIR（預設 %LOCALAPPDATA%\linecli\downloads）`}},
+				{"--out DIR", [2]string{"Save to DIR (default " + storePath("downloads") + ")", "存到 DIR（預設 " + storePath("downloads") + "）"}},
 				{"--media", [2]string{"Also full-size images, videos and voice messages", "也下載原尺寸圖片、影片與語音"}}}},
 		notesHuman(),
 		albumsHuman(),
@@ -184,16 +185,17 @@ func humanCmds() []humanCmd {
 			short: [2]string{"Send text, files, photos or videos as you (--dry-run first, then -y)", "用你的帳號傳送文字、檔案、照片或影片（先 --dry-run，確認後加 -y）"},
 			usage: []string{
 				"send --to <chat_id> (--message TEXT | --message-file FILE | --stdin) [--reply-to <id>] [--mention <who> ...] [--mention-all] (--dry-run | -y)",
-				"send --to <chat_id> --file PATH [--file PATH ...] [--as-file] [--message TEXT] (--dry-run | -y)",
+				"send --to <chat_id> --file PATH [--file PATH ...] [--as-file | --as-voice] [--message TEXT] (--dry-run | -y)",
 			},
-			long: [2]string{"Send a text message, files, photos or videos as you to a one-to-one chat or a group. Each file goes as its own message, after the text if there is one; JPEG and PNG images go as photos and H.264 MP4 videos as videos that play in the chat; other videos (HEVC, MOV, AVI ...) go as files. Only file types LINE allows can be sent (programs such as .exe cannot; put them in a ZIP file). A JPEG goes without its location (GPS), as LINE sends it. LINE keeps a file on its server for 7 days and takes up to 1 GB per file. Check it with --dry-run, then send it with -y.",
-				"以你的身分傳送文字訊息、檔案、照片或影片到 1 對 1 聊天或群組。每個檔案各送一則訊息，有文字時先送文字；JPEG、PNG 圖片會以照片送出，H.264 編碼的 MP4 影片會以可在聊天裡直接播放的影片送出；其他影片（HEVC、MOV、AVI 等）以檔案送出。只能傳送 LINE 允許的檔案類型（.exe 這類程式不行，請先壓成 ZIP）。JPEG 照片會和 LINE 一樣去除拍攝位置（GPS）再送出。LINE 伺服器上的檔案保留 7 天，每個檔案上限 1 GB。先用 --dry-run 確認，再加 -y 送出。"},
+			long: [2]string{"Send a text message, files, photos or videos as you to a one-to-one chat or a group. Each file goes as its own message, after the text if there is one; JPEG, PNG and GIF images go as photos (a moving GIF plays in the chat) and H.264 MP4 videos as videos that play in the chat; other videos (HEVC, MOV, AVI ...) go as files. --as-voice sends recordings as voice messages that play in the chat; they must be AAC sound in an .m4a file, as LINE records them. Only file types LINE allows can be sent (programs such as .exe cannot; put them in a ZIP file). A JPEG goes without its location (GPS), as LINE sends it. LINE keeps a file on its server for 7 days and takes up to 1 GB per file. Check it with --dry-run, then send it with -y.",
+				"以你的身分傳送文字訊息、檔案、照片或影片到 1 對 1 聊天或群組。每個檔案各送一則訊息，有文字時先送文字；JPEG、PNG、GIF 圖片會以照片送出（會動的 GIF 在聊天裡直接播放），H.264 編碼的 MP4 影片會以可在聊天裡直接播放的影片送出；其他影片（HEVC、MOV、AVI 等）以檔案送出。加 --as-voice 會把錄音以可在聊天裡直接播放的語音訊息送出，檔案必須是 .m4a 格式的 AAC 音訊，和 LINE 錄的語音相同。只能傳送 LINE 允許的檔案類型（.exe 這類程式不行，請先壓成 ZIP）。JPEG 照片會和 LINE 一樣去除拍攝位置（GPS）再送出。LINE 伺服器上的檔案保留 7 天，每個檔案上限 1 GB。先用 --dry-run 確認，再加 -y 送出。"},
 			flags: []humanFlag{{"--to <chat_id>", [2]string{"The chat to send to", "要傳送到的聊天室"}},
 				{"--message TEXT", [2]string{"The text", "訊息文字"}},
 				{"--message-file FILE", [2]string{"Read the text from a UTF-8 file (safest in Windows PowerShell)", "從 UTF-8 檔案讀取文字（在 Windows PowerShell 最安全）"}},
 				{"--stdin", [2]string{"Read the text from standard input", "從標準輸入讀取文字"}},
 				{"--file PATH", [2]string{"Send this file; repeat for more files (up to 50); wildcards such as *.pdf work", "傳送這個檔案；要傳多個就重複指定（最多 50 個）；可用 *.pdf 這類萬用字元"}},
 				{"--as-file", [2]string{"Send images and videos as files, not as photos or videos", "圖片和影片都以檔案送出，不以照片或影片送出"}},
+				{"--as-voice", [2]string{"Send the files as voice messages (AAC sound in an .m4a file)", "以語音訊息送出（.m4a 檔裡的 AAC 音訊）"}},
 				{"--dry-run", [2]string{"Show the message without sending it", "只顯示訊息，不送出"}},
 				{"-y, --yes", [2]string{"Send it", "確定送出"}},
 				{"--allow-duplicate", [2]string{"Send even if the same text or file went to this chat in the last 10 minutes", "10 分鐘內送過相同內容或檔案時，仍然送出"}},
@@ -201,10 +203,12 @@ func humanCmds() []humanCmd {
 				{"--mention <who>", [2]string{"Tag a group member where the text says @name: their id, exact name, or <word>=<id>; repeat for more people", "標記群組成員，文字裡要寫 @名字：可用成員 id、完整名字或 <文字>=<id>；要標記多人就重複指定"}},
 				{"--mention-all", [2]string{"Tag everyone where the text says @All", "標記所有人，文字裡要寫 @All"}}}},
 		{name: "init", group: -1, args: "[--forget]",
-			short: [2]string{"Fetch the database key again, or forget it", "重新取得資料庫金鑰，或刪除快取的金鑰"},
+			short: byEdition([2]string{"Check native credentials or refresh the desktop database key", "檢查原生登入憑證或更新桌面版資料庫金鑰"},
+				[2]string{"Refresh the database key", "更新資料庫金鑰"}),
 			usage: []string{"init [--forget]"},
-			long:  [2]string{"Refresh the cached database key, or delete it with --forget. Commands that need the key normally fetch it automatically, starting LINE if needed.", "重新取得並快取資料庫金鑰，加 --forget 則刪除快取的金鑰。平常需要金鑰的指令會自動取得，必要時會啟動 LINE。"},
-			flags: []humanFlag{{"--forget", [2]string{"Delete the cached key", "刪除快取的金鑰"}}}},
+			long: byEdition([2]string{"In desktop mode, refresh the cached database key, starting LINE if needed. With a native login, validate the credentials saved by line-cli.", "桌面模式會重新取得並快取資料庫金鑰，必要時會啟動 LINE。原生模式會檢查 line-cli 保存在本機的登入憑證。"},
+				[2]string{"Refresh the cached database key, starting LINE if needed.", "重新取得並快取資料庫金鑰，必要時會啟動 LINE。"}),
+			flags: []humanFlag{{"--forget", [2]string{byEdition("Delete the desktop key cache", "Delete the key cache"), byEdition("刪除桌面版的金鑰快取", "刪除金鑰快取")}}}},
 		{name: "skill", group: groupSetup, args: "install",
 			short: [2]string{"Install the line-cli skill for AI agents", "安裝供 AI agent 使用的 line-cli 操作指南"},
 			usage: []string{"skill install [--agent LIST] [--update] [-y]", "skill uninstall", "skill"},
@@ -216,14 +220,14 @@ func humanCmds() []humanCmd {
 		{name: "uninstall", group: groupSetup,
 			short: [2]string{"Remove line-cli and its locally saved files", "移除 line-cli 及其保存在本機的檔案"},
 			usage: []string{"uninstall [-y]"},
-			long: [2]string{"Delete line-cli, its entry on the user PATH, its skill for AI agents and %LOCALAPPDATA%\\linecli (key cache, send log, previews and downloads), then check that they are gone. It asks first; -y skips the question. LINE and its data are not touched.",
-				"刪除 line-cli、使用者 PATH 上的項目、AI agent 的 skill，以及 %LOCALAPPDATA%\\linecli（金鑰快取、送出紀錄、預覽與下載的檔案），並確認都已刪除。執行前會先詢問，加 -y 不詢問。LINE 本身和 LINE 的資料不受影響。"},
+			long: [2]string{uninstallDoc[0] + " It asks first; -y skips the question. LINE and its data are not touched.",
+				uninstallDoc[1] + "執行前會先詢問，加 -y 不詢問。LINE 本身和 LINE 的資料不受影響。"},
 			flags: []humanFlag{{"-y, --yes", [2]string{"Do not ask", "不詢問"}}}},
 		{name: "version", group: groupSetup,
 			short: [2]string{"Show the line-cli version", "顯示 line-cli 版本"},
 			usage: []string{"version"},
 			long:  [2]string{"Print the line-cli version on one line.", "以一行文字顯示 line-cli 版本。"}},
-	}
+	}))
 }
 
 // printOverview prints the short help 'line' and 'line help' show.
@@ -234,7 +238,8 @@ func printOverview(w io.Writer, l lang) {
 			"line-cli (open build) reads your own LINE PC data and never contacts LINE's servers.",
 			"line-cli（open 版）讀取你自己電腦上的 LINE PC 資料，不會連到 LINE 伺服器。"}))
 	} else {
-		fmt.Fprintln(w, l.pick([2]string{"line-cli reads your own LINE PC data and sends messages as you.", "line-cli 讀取你自己電腦上的 LINE PC 資料，也能以你的身分傳送訊息。"}))
+		fmt.Fprintln(w, l.pick([2]string{"line-cli reads your own LINE account and sends messages as you.", "line-cli 讀取你自己的 LINE 帳號，也能以你的身分傳送訊息。"}))
+		fmt.Fprintln(w, l.pick([2]string{"It reads LINE for PC on this computer, or signs in on its own. To start, run: line login", "資料來源是這台電腦上的 LINE 電腦版，或讓 line-cli 自己登入。第一次使用請執行：line login"}))
 	}
 	fmt.Fprintln(w)
 	fmt.Fprintln(w, l.pick([2]string{"Usage: line <command> [arguments] [flags]", "用法：line <指令> [參數] [選項]"}))
@@ -258,11 +263,13 @@ func printOverview(w io.Writer, l lang) {
 	}
 	fmt.Fprintln(w)
 	fmt.Fprintln(w, l.pick([2]string{
-		"<chat> is a chat_id or part of a chat name. Data commands print JSON by default. Add --text for plain text.\n" +
-			"Help for a command: line <command> --help\n" +
+		"<chat> is a chat_id or part of a chat name. Data commands print JSON by default. Add --text for plain text,\n" +
+			"or --human for a readable view (" + strings.Join(commandsWith(func(s formatSpec) bool { return s.human }), ", ") + ").\n" +
+			"Help for a command: line <command> --help (or -h)\n" +
 			"For AI agents: line help <command> --json for one command, or line help --json for the full reference.",
-		"<chat> 可以是 chat_id 或聊天室名稱的一部分。資料指令預設輸出 JSON，加 --text 可改用純文字。\n" +
-			"單一指令的說明：line <指令> --help\n" +
+		"<chat> 可以是 chat_id 或聊天室名稱的一部分。資料指令預設輸出 JSON，加 --text 可改用純文字，\n" +
+			"加 --human 可改看好讀的畫面（" + strings.Join(commandsWith(func(s formatSpec) bool { return s.human }), "、") + "）。\n" +
+			"單一指令的說明：line <指令> --help（或 -h）\n" +
 			"給 AI agent：用 line help <指令> --json 查單一指令，用 line help --json 查完整說明。",
 	}))
 }
@@ -292,8 +299,8 @@ func printCommandHelp(w io.Writer, l lang, name string) bool {
 			}
 		}
 		fmt.Fprintf(w, "\n%s\n", l.pick([2]string{
-			"Global flags: --text, --compact, --jsonl, --out FILE. Full reference: line help " + name + " --json",
-			"通用參數：--text、--compact、--jsonl、--out FILE。完整說明：line help " + name + " --json",
+			"Global flags: --text, --compact, --jsonl, --out FILE" + inFull(", --account ACCOUNT (or all)") + ". Full reference: line help " + name + " --json",
+			"通用參數：--text、--compact、--jsonl、--out FILE" + inFull("、--account 帳號（或 all）") + "。完整說明：line help " + name + " --json",
 		}))
 		return true
 	}

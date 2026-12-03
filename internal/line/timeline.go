@@ -100,11 +100,13 @@ type AlbumPhoto struct {
 // Action is note_add, note_comment, note_delete, comment_delete,
 // album_create, album_add, album_delete or photo_delete.
 type TimelinePlan struct {
-	Action    string `json:"action"`
-	To        string `json:"to"`
-	ToName    string `json:"to_name"`
-	ChatType  string `json:"chat_type"`
-	Text      string `json:"text,omitempty"`
+	Action   string `json:"action"`
+	To       string `json:"to"`
+	ToName   string `json:"to_name"`
+	ChatType string `json:"chat_type"`
+	Text     string `json:"text,omitempty"`
+	// Previous is the note's text before the edit (note_edit only).
+	Previous  string `json:"previous,omitempty"`
 	PostID    string `json:"post_id,omitempty"`
 	CommentID string `json:"comment_id,omitempty"`
 	AlbumID   string `json:"album_id,omitempty"`

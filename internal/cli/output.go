@@ -10,6 +10,17 @@ import (
 )
 
 // cols joins fields with tabs, escaping each with escapeText.
+// textf prints a --text line of format, with every string argument escaped
+// so that text from LINE stays inside its field.
+func (rc *runCtx) textf(format string, args ...any) {
+	for i, a := range args {
+		if s, ok := a.(string); ok {
+			args[i] = escapeText(s)
+		}
+	}
+	fmt.Fprintf(rc.out, format, args...)
+}
+
 func cols(fields ...string) string {
 	for i, f := range fields {
 		fields[i] = escapeText(f)
@@ -53,7 +64,7 @@ func needsEscape(r rune) bool {
 
 func (rc *runCtx) emitChats(v []line.ChatSummary) int {
 	if !rc.text {
-		return rc.emit(list(v))
+		return emitList(rc, v)
 	}
 	for _, c := range v {
 		fmt.Fprintln(rc.out, cols(c.Type, c.Name, c.LastMessageAt, c.ChatID))
@@ -63,7 +74,7 @@ func (rc *runCtx) emitChats(v []line.ChatSummary) int {
 
 func (rc *runCtx) emitContacts(v []line.ContactSummary) int {
 	if !rc.text {
-		return rc.emit(list(v))
+		return emitList(rc, v)
 	}
 	for _, c := range v {
 		me := ""
@@ -211,12 +222,18 @@ func (rc *runCtx) dropMessageIDs(groups ...[]line.Message) {
 // emitMessages prints read's messages; withIDs keeps every message id, for
 // read --around, whose output is found by id.
 func (rc *runCtx) emitMessages(v []line.Message, withIDs bool) int {
+	if rc.human {
+		return rc.humanRead(v)
+	}
 	if !rc.text {
-		rc.dropSenderIDs(msgRefs(nil, v))
-		if !withIDs {
+		// A field --fields names is kept on every row that has it.
+		if !rc.selects("sender_id") {
+			rc.dropSenderIDs(msgRefs(nil, v))
+		}
+		if !withIDs && !rc.selects("id") {
 			rc.dropMessageIDs(v)
 		}
-		return rc.emit(list(v))
+		return emitList(rc, v)
 	}
 	for _, m := range v {
 		fmt.Fprintln(rc.out, msgLine(m))
@@ -225,13 +242,18 @@ func (rc *runCtx) emitMessages(v []line.Message, withIDs bool) int {
 }
 
 func (rc *runCtx) emitSearch(v []line.SearchHit) int {
+	if rc.human {
+		return rc.humanSearch(v)
+	}
 	if !rc.text {
-		refs := make([]senderRef, len(v))
-		for i := range v {
-			refs[i] = senderRef{v[i].Sender, &v[i].SenderID}
+		if !rc.selects("sender_id") {
+			refs := make([]senderRef, len(v))
+			for i := range v {
+				refs[i] = senderRef{v[i].Sender, &v[i].SenderID}
+			}
+			rc.dropSenderIDs(refs)
 		}
-		rc.dropSenderIDs(refs)
-		return rc.emit(list(v))
+		return emitList(rc, v)
 	}
 	for _, h := range v {
 		fmt.Fprintln(rc.out, cols(h.ChatID)+"\t"+msgLine(h.Message))
@@ -266,6 +288,9 @@ func (rc *runCtx) emitFiles(v []line.FileHit) int {
 }
 
 func (rc *runCtx) emitUnread(v []line.UnreadChat) int {
+	if rc.human {
+		return rc.humanUnread(v)
+	}
 	if !rc.text {
 		var refs []senderRef
 		groups := make([][]line.Message, len(v))
@@ -345,14 +370,14 @@ func (rc *runCtx) emitSend(p *line.SendPlan) int {
 	case p.Sent:
 		status = "SENT (not yet confirmed in DB)"
 	}
-	fmt.Fprintf(rc.out, "%s\nto:   %s (%s)\nfrom: %s\ntext: %s\n", status, p.ToName, p.To, p.From, p.Text)
+	rc.textf("%s\nto:   %s (%s)\nfrom: %s\ntext: %s\n", status, p.ToName, p.To, p.From, p.Text)
 	if r := p.ReplyTo; r != nil {
-		fmt.Fprintf(rc.out, "reply to: %s, %s, %s %s: %s\n", r.ID, r.SentAt, r.Sender, r.Type, r.Content)
+		rc.textf("reply to: %s, %s, %s %s: %s\n", r.ID, r.SentAt, r.Sender, r.Type, r.Content)
 	}
 	for _, m := range p.Mentions {
-		fmt.Fprintf(rc.out, "mention: %s -> %s\n", m.Text, orDash(m.Name, "everyone"))
+		rc.textf("mention: %s -> %s\n", m.Text, orDash(m.Name, "everyone"))
 	}
-	fmt.Fprintf(rc.out, "keys: sender=%d receiver=%d\nbody: %d bytes -> %s\n", p.SenderKeyID, p.ReceiverKeyID, p.BodyBytes, p.Endpoint)
+	rc.textf("keys: sender=%d receiver=%d\nbody: %d bytes -> %s\n", p.SenderKeyID, p.ReceiverKeyID, p.BodyBytes, p.Endpoint)
 	return 0
 }
 
@@ -367,9 +392,9 @@ func (rc *runCtx) emitAction(p *line.ActionPlan) int {
 	case p.Verified:
 		status = "DONE (verified in DB)"
 	}
-	fmt.Fprintf(rc.out, "%s\naction: %s %s\nchat: %s (%s)\n", status, p.Action, p.Reaction, p.ToName, p.To)
+	rc.textf("%s\naction: %s %s\nchat: %s (%s)\n", status, p.Action, p.Reaction, p.ToName, p.To)
 	m := p.Message
-	fmt.Fprintf(rc.out, "message: %s, %s, %s %s: %s\n", m.ID, m.SentAt, m.Sender, m.Type, m.Content)
+	rc.textf("message: %s, %s, %s %s: %s\n", m.ID, m.SentAt, m.Sender, m.Type, m.Content)
 	return 0
 }
 
@@ -380,7 +405,7 @@ func (rc *runCtx) emitSendFiles(p *line.SendFilesPlan) int {
 	if p.DryRun {
 		fmt.Fprintln(rc.out, "DRY-RUN (not sent)")
 	}
-	fmt.Fprintf(rc.out, "to:   %s (%s)\nfrom: %s\n", p.ToName, p.To, p.From)
+	rc.textf("to:   %s (%s)\nfrom: %s\n", p.ToName, p.To, p.From)
 	if m := p.Message; m != nil {
 		state := "planned"
 		switch {
@@ -389,10 +414,10 @@ func (rc *runCtx) emitSendFiles(p *line.SendFilesPlan) int {
 		case m.Sent:
 			state = "sent, not yet confirmed in DB"
 		}
-		fmt.Fprintf(rc.out, "text (%s): %s\n", state, m.Text)
+		rc.textf("text (%s): %s\n", state, m.Text)
 	}
 	if r := p.ReplyTo; r != nil {
-		fmt.Fprintf(rc.out, "reply to: %s, %s, %s %s: %s\n", r.ID, r.SentAt, r.Sender, r.Type, r.Content)
+		rc.textf("reply to: %s, %s, %s %s: %s\n", r.ID, r.SentAt, r.Sender, r.Type, r.Content)
 	}
 	for _, f := range p.Files {
 		state := f.Status
@@ -406,13 +431,13 @@ func (rc *runCtx) emitSendFiles(p *line.SendFilesPlan) int {
 		if f.GPSRemoved {
 			gps = ", location removed"
 		}
-		fmt.Fprintf(rc.out, "%s %s (%s, %d bytes%s): %s\n", f.Kind, f.Name, f.Path, f.Bytes, gps, state)
+		rc.textf("%s %s (%s, %d bytes%s): %s\n", f.Kind, f.Name, f.Path, f.Bytes, gps, state)
 		if f.Error != "" {
-			fmt.Fprintf(rc.out, "  error: %s\n", f.Error)
+			rc.textf("  error: %s\n", f.Error)
 		}
 	}
 	if p.Error != "" {
-		fmt.Fprintf(rc.out, "stopped: %s: %s\n", p.Error, p.ErrorMessage)
+		rc.textf("stopped: %s: %s\n", p.Error, p.ErrorMessage)
 	}
 	return 0
 }

@@ -103,7 +103,7 @@ func TestHumanHelpOutput(t *testing.T) {
 	for _, args := range [][]string{nil, {"help"}, {"-h"}, {"--help"}, {"help", "--text"}} {
 		code, out := runCLI(args...)
 		s := string(out)
-		if code != 0 || json.Valid(out) || !strings.HasPrefix(s, "line-cli reads your own LINE PC data") {
+		if code != 0 || json.Valid(out) || !strings.HasPrefix(s, "line-cli reads your own LINE account") {
 			t.Errorf("%v: rc=%d out=%.80s", args, code, out)
 			continue
 		}

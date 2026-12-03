@@ -4,7 +4,6 @@ import (
 	"fmt"
 	"io"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"slices"
 	"strconv"
@@ -63,26 +62,6 @@ func newerRelease(latest, current string) bool {
 	return ok1 && ok2 && slices.Compare(l[:], c[:]) > 0
 }
 
-// installCommand is the PowerShell command that updates the install holding
-// exe; store is the default install folder.
-func installCommand(exe, store string) string {
-	cmd := "irm https://github.com/" + updateRepo + "/releases/latest/download/install.ps1 | iex"
-	dir := filepath.Dir(exe)
-	root := filepath.Dir(dir)
-	if strings.EqualFold(filepath.Base(dir), "bin") && !strings.EqualFold(root, store) {
-		return "$env:LINECLI_INSTALL_DIR='" + strings.ReplaceAll(root, "'", "''") + "'; " + cmd
-	}
-	return cmd
-}
-
-func updateCommand() string {
-	exe, err := os.Executable()
-	if err != nil {
-		exe = ""
-	}
-	return installCommand(exe, line.StoreDir())
-}
-
 // wantsUpdateCheck says whether this finished command may check. An opted-out
 // user, CI, --offline and non-release builds never reach the network, and
 // commands that only print help or run on are left alone.
@@ -91,7 +70,7 @@ func wantsUpdateCheck(cmd string, offline bool) bool {
 		return false
 	}
 	switch cmd {
-	case "", "help", "version", "skill", "uninstall", "update", "watch":
+	case "", "help", "version", "skill", "login", "logout", "accounts", "switch", "uninstall", "update", "watch":
 		return false
 	}
 	_, release := parseRelease(Version)
@@ -118,7 +97,7 @@ func dailyUpdateNote(cmd string, offline bool, stderr io.Writer, now time.Time) 
 	if err != nil || !newerRelease(latest, Version) {
 		return
 	}
-	fmt.Fprintf(stderr, "line: note: line-cli %s is available (you have %s); to update, run this in PowerShell: %s\n", latest, Version, updateCommand())
+	fmt.Fprintf(stderr, "line: note: line-cli %s is available (you have %s); to update, run this in %s: %s\n", latest, Version, installShell, updateCommand())
 }
 
 // updateResult is the output of line update.
@@ -128,16 +107,6 @@ type updateResult struct {
 	UpdateAvailable bool   `json:"update_available"`
 	Command         string `json:"command,omitempty"`
 	Updated         bool   `json:"updated,omitempty"`
-}
-
-// runInstaller runs the install command in Windows PowerShell with its output
-// on w (a test seam: tests never run it). The installer renames a running
-// program aside, so it can replace the line-cli that started it.
-var runInstaller = func(command string, w io.Writer) error {
-	ps := filepath.Join(os.Getenv("SystemRoot"), "System32", "WindowsPowerShell", "v1.0", "powershell.exe")
-	c := exec.Command(ps, "-NoProfile", "-Command", command)
-	c.Stdout, c.Stderr = w, w
-	return c.Run()
 }
 
 // askUpdate asks the person on the console whether to install latest now.
@@ -165,7 +134,7 @@ func (rc *runCtx) update(args []string) int {
 	}
 	if res.UpdateAvailable && (*yes || *y || canPrompt() && rc.askUpdate(latest, userLang())) {
 		if err := runInstaller(res.Command, rc.err); err != nil {
-			return rc.fail(&line.Error{Code: line.ErrUpdateFailed, Message: "the install command failed (" + err.Error() + "); run it in PowerShell yourself: " + res.Command})
+			return rc.fail(&line.Error{Code: line.ErrUpdateFailed, Message: "the install command failed (" + err.Error() + "); run it in " + installShell + " yourself: " + res.Command})
 		}
 		res.Updated = true
 	}
@@ -176,7 +145,7 @@ func (rc *runCtx) update(args []string) int {
 	case res.Updated:
 		fmt.Fprintf(rc.out, "line-cli %s is installed (you had %s)\n", latest, Version)
 	case res.UpdateAvailable:
-		fmt.Fprintf(rc.out, "line-cli %s is available (you have %s)\nTo update, run line update -y, or this in PowerShell: %s\n", latest, Version, res.Command)
+		fmt.Fprintf(rc.out, "line-cli %s is available (you have %s)\nTo update, run line update -y, or this in %s: %s\n", latest, Version, installShell, res.Command)
 	default:
 		fmt.Fprintf(rc.out, "line-cli %s is the latest version (you have %s)\n", latest, Version)
 	}

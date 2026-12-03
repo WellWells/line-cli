@@ -3,6 +3,7 @@ package cli
 import (
 	"encoding/json"
 	"io"
+	"runtime"
 	"strings"
 	"testing"
 
@@ -114,9 +115,11 @@ func TestSendGitBashPathWarning(t *testing.T) {
 		}
 	}
 	for _, args := range [][]string{{"help", "semantics"}, {"help", "send", "--json"}} {
+		// Git Bash runs on Windows only, so only Windows' help explains it.
 		_, out, _ := runCLIErr(args...)
-		if !strings.Contains(string(out), "MSYS_NO_PATHCONV=1") || !strings.Contains(string(out), "starting with '/'") {
-			t.Errorf("%v does not explain Git Bash path rewriting", args)
+		explains := strings.Contains(string(out), "MSYS_NO_PATHCONV=1") && strings.Contains(string(out), "starting with '/'")
+		if explains != (runtime.GOOS == "windows") {
+			t.Errorf("%v explains Git Bash path rewriting: %v, on %s", args, explains, runtime.GOOS)
 		}
 	}
 	rc, out, _ := runCLIErr("send", "--to", finalMidA, "--message", "a\x1b[2Jb", "--dry-run")

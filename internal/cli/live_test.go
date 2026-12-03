@@ -630,7 +630,9 @@ func TestLivePreview(t *testing.T) {
 	dir := t.TempDir()
 	rc, out := runCLI("preview", cid, "--out", dir, "--limit", "20")
 	if rc != 0 {
-		t.Fatalf("rc=%d out=%s", rc, out)
+		// The error code only: its message or candidates may name chats.
+		m, _ := decode(out).(map[string]any)
+		t.Fatalf("rc=%d error %v", rc, m["error"])
 	}
 	rows, msg := rowsOf(decode(out))
 	if msg != "" {

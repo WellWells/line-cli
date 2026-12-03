@@ -3,6 +3,7 @@ package cli
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"strconv"
 	"strings"
 	"testing"
@@ -169,5 +170,37 @@ func TestHelpDocumentsContext(t *testing.T) {
 	}
 	if !strings.Contains(doc["read"].Summary, "sent_at, id, sender, me") {
 		t.Error("read help lacks the --text columns")
+	}
+}
+
+// failWriter fails every write, as stdout does once its reader has gone.
+type failWriter struct{}
+
+func (failWriter) Write([]byte) (int, error) { return 0, errors.New("pipe closed") }
+
+// --text output that cannot be written exits 1, as JSON output does.
+func TestTextOutputWriteFailureExits1(t *testing.T) {
+	useSyntheticDB(t, aroundScript)
+	var errb bytes.Buffer
+	if code := Run([]string{"chats", "--text"}, failWriter{}, &errb); code != 1 || !strings.Contains(errb.String(), "could not be written") {
+		t.Fatalf("code %d, stderr %q", code, errb.String())
+	}
+}
+
+// A preview keeps text from LINE inside its field, and an album delete shows
+// how many photos go with it.
+func TestTimelinePreviewEscapesTextAndCountsPhotos(t *testing.T) {
+	var out bytes.Buffer
+	rc := &runCtx{out: &out, err: &bytes.Buffer{}, text: true}
+	n := int64(37)
+	rc.emitTimeline(&line.TimelinePlan{Action: "album_delete", To: "c1", ToName: "Group\nX", AlbumID: "123", Title: "Spring\nTrip", PhotoCount: &n, DryRun: true})
+	got := out.String()
+	for _, want := range []string{`group: Group\nX (c1)` + "\n", `title: Spring\nTrip` + "\n", "photos in the album: 37"} {
+		if !strings.Contains(got, want) {
+			t.Errorf("lacks %q:\n%s", want, got)
+		}
+	}
+	if strings.Contains(got, "\nTrip") {
+		t.Errorf("title broke onto its own line:\n%s", got)
 	}
 }

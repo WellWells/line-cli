@@ -10,6 +10,7 @@
 package line
 
 import (
+	"context"
 	"errors"
 	"time"
 )
@@ -20,6 +21,46 @@ const Edition = "open"
 
 // errOpenBuild is returned by every feature that needs the private protocol core.
 var errOpenBuild = errors.New("not available in this open build of line-cli: sending, reactions, unsending, media download, update checks and live server fetch (square/online) need the official prebuilt line-cli")
+
+// Follow needs the private protocol core; the open build has nothing to follow.
+func Follow(context.Context, Provider, func(string)) {}
+
+// FetchOpenChat reads a native login's open chat; the open build has none.
+func FetchOpenChat(Provider, string, func(string)) error { return nil }
+
+// RemoveKeychainKey: the open build keeps no key in the macOS keychain.
+func RemoveKeychainKey() error { return nil }
+
+// --- session provider (full build: provider.go) ---
+
+// Provider abstracts where the database and credentials come from. The open
+// build has only the scan path's OpenDB; its token methods return errOpenBuild
+// because every feature that would use a token does.
+type Provider interface {
+	OpenDB(notify func(string), mayStart bool) (*DB, error)
+	Init(notify func(string)) error
+	Status() (*Status, error)
+	TalkTokens() ([]string, error)
+	RawTokens() ([]string, error)
+	Renew(stale string) ([]string, error)
+}
+
+// scanProvider opens the local database the usual way; it has no tokens.
+type scanProvider struct{}
+
+func (scanProvider) OpenDB(notify func(string), mayStart bool) (*DB, error) {
+	return Open(notify, mayStart)
+}
+
+func (scanProvider) TalkTokens() ([]string, error) { return nil, errOpenBuild }
+
+func (scanProvider) RawTokens() ([]string, error) { return nil, errOpenBuild }
+
+func (scanProvider) Renew(string) ([]string, error) { return nil, errOpenBuild }
+
+// SelectProvider returns the scan-mode provider; the open build has no native
+// credential store.
+func SelectProvider() Provider { return scanProvider{} }
 
 // --- online / live server fetch (full build: online.go) ---
 
@@ -223,6 +264,10 @@ func PrepareFiles(paths []string, asFile, allowDuplicate bool, notify func(strin
 	return nil, errOpenBuild
 }
 
+func PrepareVoice(paths []string, allowDuplicate bool) ([]PreparedFile, error) {
+	return nil, errOpenBuild
+}
+
 // --- attachment download (full build: download.go) ---
 
 type DownloadOptions struct {
@@ -287,6 +332,10 @@ func (r *Reader) AddNote(opt NoteWriteOptions) (*TimelinePlan, error) {
 }
 
 func (r *Reader) CommentNote(opt NoteWriteOptions) (*TimelinePlan, error) {
+	return nil, errOpenBuildTimeline
+}
+
+func (r *Reader) EditNote(opt NoteWriteOptions) (*TimelinePlan, error) {
 	return nil, errOpenBuildTimeline
 }
 

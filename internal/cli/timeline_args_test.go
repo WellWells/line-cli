@@ -58,6 +58,10 @@ func TestTimelineArgErrorsBeforeOpeningDB(t *testing.T) {
 		{[]string{"notes", "comment", "--to", g, "--message", "hi", "--dry-run"}, "notes comment requires --id <note id>"},
 		{[]string{"notes", "comment", "--to", g, "--id", "p1", "--message", "hi", "--comment", "c1", "--dry-run"}, "--comment does not apply to notes comment"},
 		{[]string{"notes", "comment", "--to", g, "--id", "p1", "--message", "hi", "-y=1"}, "takes no value"},
+		{[]string{"notes", "edit", "--to", g, "--message", "hi", "--dry-run"}, "notes edit requires --id <note id>"},
+		{[]string{"notes", "edit", "--to", g, "--id", "p1", "--dry-run"}, "notes edit requires the text"},
+		{[]string{"notes", "edit", "--to", g, "--id", "p1", "--message", "hi", "--comment", "c1", "--dry-run"}, "--comment does not apply to notes edit"},
+		{[]string{"notes", "edit", "--to", g, "--id", "p1", "--message", "hi"}, "refusing to edit the note without confirmation"},
 		{[]string{"notes", "delete", "--to", g, "--dry-run"}, "notes delete requires --id <note id>"},
 		{[]string{"notes", "delete", "--to", g, "--id", "p1", "--comment", "", "--dry-run"}, "requires --comment <comment id>"},
 		{[]string{"notes", "delete", "--to", g, "--id", "p1", "--message", "x", "--dry-run"}, "--message does not apply to notes delete"},
@@ -138,8 +142,8 @@ func TestTimelineHelp(t *testing.T) {
 		name  string
 		flags []string
 	}{
-		{"notes", []string{"--limit", "--comments", "--since", "--until", "--cursor", "--id", "--to", "--message", "--message-file", "--stdin", "--comment", "--dry-run", "-y/--yes", "--allow-duplicate"}},
-		{"albums", []string{"--id", "--limit", "--photo", "--to", "--title", "--file", "--dry-run", "-y/--yes", "--allow-duplicate"}},
+		{"notes", []string{"--limit", "--comments", "--since", "--until", "--cursor", "--id", "--to", "--message", "--message-file", "--stdin", "--comment", "--dry-run", "-y/--yes", "--allow-duplicate", "--json"}},
+		{"albums", []string{"--id", "--limit", "--photo", "--to", "--title", "--file", "--dry-run", "-y/--yes", "--allow-duplicate", "--json"}},
 	} {
 		i := slices.IndexFunc(doc.Commands, func(c cmdDoc) bool { return c.Name == want.name })
 		if i < 0 {
@@ -167,7 +171,7 @@ func TestTimelineHelp(t *testing.T) {
 		}
 	}
 	notes := doc.Commands[slices.IndexFunc(doc.Commands, func(c cmdDoc) bool { return c.Name == "notes" })]
-	for _, s := range []string{"photos", "polls", "poll", "only your own"} {
+	for _, s := range []string{"photos", byEdition("polls", "poll"), "poll", "only your own"} {
 		if !strings.Contains(notes.Summary, s) {
 			t.Errorf("notes summary lacks %q", s)
 		}

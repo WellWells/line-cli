@@ -1,3 +1,5 @@
+//go:build windows
+
 // Command line is the command people and agents type. It runs linecli.exe, the
 // real program, with the same command line, input and output, and exits with
 // its exit code. The installer puts only line.exe's folder (cmd) on PATH and
@@ -6,6 +8,9 @@
 //
 // line.exe has no version information on purpose: finding LINE's process
 // relies on LINE.exe naming its product LINE, and line.exe must not.
+//
+// It is Windows only. On macOS the line command is the program itself, built
+// from cmd/linecli and installed as line by install.sh.
 package main
 
 import (

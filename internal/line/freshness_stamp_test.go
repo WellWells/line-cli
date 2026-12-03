@@ -119,12 +119,24 @@ func TestDataAsOfIsNewestWrite(t *testing.T) {
 	old, recent := time.Now().Add(-2*time.Hour), time.Now().Add(-time.Minute)
 	os.Chtimes(main, old, old)
 	os.Chtimes(main+"-wal", recent, recent)
-	if got := statDBFiles(main).asOf(); !got.Equal(recent.Truncate(100 * time.Nanosecond)) {
-		t.Fatalf("asOf = %v, want the WAL time %v", got, recent)
+	// The file system keeps the times at its own resolution (100 ns on Windows).
+	modTime := func(path string) time.Time {
+		fi, err := os.Stat(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return fi.ModTime()
+	}
+	walTime, mainTime := modTime(main+"-wal"), modTime(main)
+	if walTime.Sub(recent).Abs() > time.Microsecond || mainTime.Sub(old).Abs() > time.Microsecond {
+		t.Fatalf("times not set: %v %v", walTime, mainTime)
+	}
+	if got := statDBFiles(main).asOf(); !got.Equal(walTime) {
+		t.Fatalf("asOf = %v, want the WAL time %v", got, walTime)
 	}
 	os.Remove(main + "-wal")
 	d := statDBFiles(main)
-	if !d.asOf().Equal(old.Truncate(100*time.Nanosecond)) || !d.walMod.IsZero() || d.size != 4096 {
+	if !d.asOf().Equal(mainTime) || !d.walMod.IsZero() || d.size != 4096 {
 		t.Fatalf("without WAL: %+v", d)
 	}
 	if fileTimeISO(time.Time{}) != "" {

@@ -6,10 +6,14 @@ import (
 	"errors"
 	"flag"
 	"go/ast"
+	"go/build"
 	"go/parser"
 	"go/token"
+	"maps"
+	"path/filepath"
 	"reflect"
 	"regexp"
+	"runtime"
 	"slices"
 	"sort"
 	"strings"
@@ -79,7 +83,7 @@ func TestHelpMatchesCommandsAndFlags(t *testing.T) {
 	if !slices.Equal(documented, dispatched) {
 		t.Fatalf("help documents %v, but the commands are %v", documented, dispatched)
 	}
-	global := map[string]bool{"text": true, "compact": true, "jsonl": true, "out": true, "h": true, "help": true}
+	global := map[string]bool{"text": true, "compact": true, "jsonl": true, "out": true, "account": true, "h": true, "help": true}
 	regs := registeredFlags(t)
 	for _, c := range doc.Commands {
 		fs := regs[c.Name]
@@ -162,6 +166,10 @@ func sameSet(a, b []string) bool {
 	return slices.Equal(slices.Compact(a), slices.Compact(b))
 }
 
+// buildOutputTypes are the JSON rows of the commands only the official build
+// has; its test files add them.
+var buildOutputTypes = map[string][]reflect.Type{}
+
 func TestHelpOutputMatchesJSONFields(t *testing.T) {
 	msg := reflect.TypeFor[line.Message]()
 	types := map[string][]reflect.Type{
@@ -188,6 +196,7 @@ func TestHelpOutputMatchesJSONFields(t *testing.T) {
 		"skill":     {reflect.TypeFor[skillResult]()},
 		"uninstall": {reflect.TypeFor[uninstallResult](), reflect.TypeFor[skillResult]()},
 	}
+	maps.Copy(types, buildOutputTypes)
 	for _, c := range helpDoc().Commands {
 		var want []string
 		switch c.Name {
@@ -205,6 +214,11 @@ func TestHelpOutputMatchesJSONFields(t *testing.T) {
 			}
 			for _, typ := range ts {
 				want = append(want, jsonFields(typ)...)
+			}
+			if c.Name == "watch" || edition == "open" {
+				// Only --account all fills account: watch refuses it, and the
+				// open edition has no --account.
+				want = slices.DeleteFunc(want, func(f string) bool { return f == "account" })
 			}
 		}
 		if got := docFields(t, c.Output); !sameSet(got, want) {
@@ -234,20 +248,8 @@ func TestHelpOutputMatchesJSONFields(t *testing.T) {
 
 func TestHelpSectionsForAgents(t *testing.T) {
 	doc := helpDoc()
-	// Every ErrorCode constant in internal/line/errors.go is documented.
-	f, err := parser.ParseFile(token.NewFileSet(), "../line/errors.go", nil, 0)
-	if err != nil {
-		t.Fatal(err)
-	}
-	var codes []string
-	ast.Inspect(f, func(n ast.Node) bool {
-		if vs, ok := n.(*ast.ValueSpec); ok && len(vs.Values) == 1 {
-			if id, ok := vs.Type.(*ast.Ident); ok && id.Name == "ErrorCode" {
-				codes = append(codes, strings.Trim(vs.Values[0].(*ast.BasicLit).Value, `"`))
-			}
-		}
-		return true
-	})
+	// Every ErrorCode constant of this build's internal/line is documented.
+	codes := errorCodeConsts(t)
 	if len(codes) == 0 || !sameSet(append(codes, "ERROR"), doc.Errors) || len(doc.ErrorDocs) != len(doc.Errors) {
 		t.Errorf("error codes in help %v, in errors.go %v", doc.Errors, codes)
 	}
@@ -255,12 +257,16 @@ func TestHelpSectionsForAgents(t *testing.T) {
 	for _, want := range []string{
 		"u = ", "c = group", "m = open chat", "t = open-chat thread", "p = open-chat member", "v = bot",
 		"sent_at", "from_me", "event row", "unsent row", "CHAT_AMBIGUOUS", "SENDER_AMBIGUOUS",
-		"untrusted", "--message-file", "$OutputEncoding", "--dry-run", "suspend", "dedupe by id",
+		"untrusted", "--message-file", "--dry-run", "suspend", "dedupe by id",
 		"default", "--out FILE",
 	} {
 		if !strings.Contains(all, want) && !strings.Contains(limitsDoc(), want) {
 			t.Errorf("help glossary, semantics and safety lack %q", want)
 		}
+	}
+	// Windows PowerShell's encoding advice is for Windows only.
+	if got := strings.Contains(all, "$OutputEncoding"); got != (runtime.GOOS == "windows") {
+		t.Errorf("help gives PowerShell's $OutputEncoding advice: %v, on %s", got, runtime.GOOS)
 	}
 	steps := ""
 	for _, r := range doc.Recipes {
@@ -374,4 +380,41 @@ func TestHelpTopics(t *testing.T) {
 	if code != 1 || json.Unmarshal(out, &e) != nil || !strings.Contains(e.Message, "glossary") {
 		t.Errorf("help nope: rc=%d out=%s", code, out)
 	}
+}
+
+// errorCodeConsts returns the ErrorCode constants of the internal/line files
+// this build compiles.
+func errorCodeConsts(t *testing.T) []string {
+	t.Helper()
+	ctx := build.Default
+	if line.Edition == "open" {
+		ctx.BuildTags = []string{"lite"}
+	}
+	files, err := filepath.Glob("../line/*.go")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var codes []string
+	for _, path := range files {
+		dir, name := filepath.Split(path)
+		if strings.HasSuffix(name, "_test.go") {
+			continue
+		}
+		if ok, err := ctx.MatchFile(dir, name); err != nil || !ok {
+			continue
+		}
+		f, err := parser.ParseFile(token.NewFileSet(), path, nil, 0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		ast.Inspect(f, func(n ast.Node) bool {
+			if vs, ok := n.(*ast.ValueSpec); ok && len(vs.Values) == 1 {
+				if id, ok := vs.Type.(*ast.Ident); ok && id.Name == "ErrorCode" {
+					codes = append(codes, strings.Trim(vs.Values[0].(*ast.BasicLit).Value, `"`))
+				}
+			}
+			return true
+		})
+	}
+	return codes
 }

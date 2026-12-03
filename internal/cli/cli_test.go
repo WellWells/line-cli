@@ -82,4 +82,31 @@ func TestNotePage(t *testing.T) {
 			t.Errorf("notePage(%d, %d, %q, %q) printed %q, want %q", c.n, c.limit, c.first, c.last, got, c.want)
 		}
 	}
+	// --human shows times to the minute and --fields may leave sent_at out, so
+	// their note names the concrete boundary; the default JSON keeps the
+	// placeholder, as its rows carry sent_at.
+	const first, last = "2026-01-01T00:00:37+08:00", "2026-01-01T00:01:00+08:00"
+	for _, c := range []struct {
+		name string
+		rc   runCtx
+		want string
+	}{
+		{"default", runCtx{}, "--until <first sent_at>"},
+		{"human", runCtx{human: true}, "--until " + first + " "},
+		{"fields without sent_at", runCtx{fields: []string{"id", "content"}}, "--until " + first + " "},
+	} {
+		var errb bytes.Buffer
+		rc := c.rc
+		rc.out, rc.err = &bytes.Buffer{}, &errb
+		rc.notePage(3, 3, first, last, "older: rerun with --until <first sent_at>")
+		if got := errb.String(); !strings.Contains(got, c.want) || rc.sum.Next != "older: rerun with --until "+first+boundaryRepeats {
+			t.Errorf("%s: printed %q, next %q", c.name, got, rc.sum.Next)
+		}
+		// All rows in one second: the note names that second, seconds included.
+		errb.Reset()
+		rc.notePage(3, 3, first, first, "older: rerun with --until <first sent_at>")
+		if got := errb.String(); !strings.Contains(got, "all sent at "+first+";") {
+			t.Errorf("%s stall: printed %q", c.name, got)
+		}
+	}
 }

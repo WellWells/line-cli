@@ -60,24 +60,7 @@ func dpapiUnprotect(enc []byte) ([]byte, error) {
 	return out.bytes(), nil
 }
 
-func storeDir() string {
-	la := os.Getenv("LOCALAPPDATA")
-	if la == "" {
-		la, _ = os.UserConfigDir()
-	}
-	return filepath.Join(la, "linecli")
-}
-
-// StoreDir is the folder line-cli keeps its own files in:
-// %LOCALAPPDATA%\linecli.
-func StoreDir() string { return storeDir() }
-
 func storedKeyPath() string { return filepath.Join(storeDir(), "key.dat") }
-
-// DefaultMediaDir and DefaultDownloadDir are where preview and download write
-// decrypted media and files when no --out directory is given.
-func DefaultMediaDir() string    { return filepath.Join(storeDir(), "media") }
-func DefaultDownloadDir() string { return filepath.Join(storeDir(), "downloads") }
 
 func loadStoredKey() ([]byte, bool) {
 	enc, err := os.ReadFile(storedKeyPath())
@@ -100,27 +83,6 @@ func saveKey(passphrase []byte) error {
 		return err
 	}
 	return writeFileAtomic(storedKeyPath(), enc)
-}
-
-// writeFileAtomic writes b to a temporary file next to path and renames it into
-// place, so a concurrent reader sees either the old file or the complete new one.
-func writeFileAtomic(path string, b []byte) error {
-	f, err := os.CreateTemp(filepath.Dir(path), filepath.Base(path)+".tmp*")
-	if err != nil {
-		return err
-	}
-	tmp := f.Name()
-	_, err = f.Write(b)
-	if cerr := f.Close(); err == nil {
-		err = cerr
-	}
-	if err == nil {
-		err = os.Rename(tmp, path)
-	}
-	if err != nil {
-		os.Remove(tmp)
-	}
-	return err
 }
 
 func forgetKey() error {

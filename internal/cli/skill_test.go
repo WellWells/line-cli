@@ -4,7 +4,6 @@ import (
 	"encoding/json"
 	"errors"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"regexp"
 	"slices"
@@ -16,17 +15,22 @@ import (
 
 // These run without LINE: the skill command and the skill itself.
 
+// osPath turns a test's Windows-style relative path (.gemini\config) into
+// this system's.
+func osPath(p string) string { return filepath.FromSlash(strings.ReplaceAll(p, `\`, "/")) }
+
 // skillHome makes an empty home folder and data folder for one test, with
 // nobody at the console unless the test says so, and returns the home folder.
 func skillHome(t *testing.T, agentDirs ...string) string {
 	t.Helper()
 	home := t.TempDir()
 	t.Setenv("USERPROFILE", home)
+	t.Setenv("HOME", home)
 	t.Setenv("LOCALAPPDATA", filepath.Join(home, "AppData", "Local"))
 	t.Setenv("CLAUDE_CONFIG_DIR", "")
 	t.Setenv("CODEX_HOME", "")
 	for _, d := range agentDirs {
-		if err := os.MkdirAll(filepath.Join(home, d), 0o755); err != nil {
+		if err := os.MkdirAll(filepath.Join(home, osPath(d)), 0o755); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -198,7 +202,7 @@ func TestSkillAgentChoice(t *testing.T) {
 
 	// none adds and removes nothing, and keeps what is there current.
 	for _, d := range []string{`.agents\skills`, `.gemini\config\skills`} {
-		if err := os.WriteFile(filepath.Join(home, d, "line-cli", "SKILL.md"), []byte("old"), 0o644); err != nil {
+		if err := os.WriteFile(filepath.Join(home, osPath(d), "line-cli", "SKILL.md"), []byte("old"), 0o644); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -313,67 +317,6 @@ func TestSkillChecklist(t *testing.T) {
 	}
 }
 
-// mklink makes a junction the way people and npx skills do, with cmd's mklink:
-// line-cli itself never makes one.
-func mklink(t *testing.T, link, target string) {
-	t.Helper()
-	if err := os.MkdirAll(filepath.Dir(link), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	if out, err := exec.Command("cmd", "/c", "mklink", "/J", link, target).CombinedOutput(); err != nil {
-		t.Fatalf("mklink /J %s %s: %v %s", link, target, err, out)
-	}
-}
-
-// Junctions from the release that made them, or from npx skills, become real
-// copies; what they pointed to is left as it was.
-func TestSkillReplacesLinks(t *testing.T) {
-	home := skillHome(t, ".claude", `.gemini\config`)
-	shared := filepath.Join(home, ".agents", "skills", "line-cli")
-	claude := filepath.Join(home, ".claude", "skills", "line-cli")
-	agy := filepath.Join(home, ".gemini", "config", "skills", "line-cli")
-	if _, err := writeSkillFile(shared); err != nil {
-		t.Fatal(err)
-	}
-	mklink(t, claude, shared)
-	// A link to somewhere else, such as a clone of the repo.
-	repo := filepath.Join(home, "src", "line-cli", "skills", "line-cli")
-	if err := os.MkdirAll(repo, 0o755); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(filepath.Join(repo, "SKILL.md"), []byte("---\nname: line-cli\n---\nfrom the repo\n"), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	mklink(t, agy, repo)
-
-	got := runSkill(t, "install")
-	wantStatuses(t, "install", got, map[string]string{sharedID: "unchanged", "claude-code": "updated", "antigravity": "updated"})
-	for _, d := range []string{claude, agy} {
-		if linkTarget(d) != "" || readSkill(t, filepath.Join(d, "SKILL.md")) != linecli.Skill {
-			t.Errorf("%s is still a link, or lacks the skill", d)
-		}
-	}
-	if readSkill(t, filepath.Join(shared, "SKILL.md")) != linecli.Skill || readSkill(t, filepath.Join(repo, "SKILL.md")) != "---\nname: line-cli\n---\nfrom the repo\n" {
-		t.Error("replacing a link changed what it pointed to")
-	}
-
-	// uninstall removes a link, never what it points to.
-	if err := os.RemoveAll(claude); err != nil {
-		t.Fatal(err)
-	}
-	mklink(t, claude, repo)
-	got = runSkill(t, "uninstall")
-	if got["claude-code"].Status != "removed" {
-		t.Errorf("uninstall a link: %+v", got["claude-code"])
-	}
-	if _, err := os.Lstat(claude); !os.IsNotExist(err) {
-		t.Error("uninstall left the link")
-	}
-	if readSkill(t, filepath.Join(repo, "SKILL.md")) == "" {
-		t.Error("uninstall removed what the link pointed to")
-	}
-}
-
 // line-cli must never make a junction or link: antivirus software takes an
 // unsigned program doing that in other programs' folders for an exploit.
 func TestSkillMakesNoLinks(t *testing.T) {
@@ -429,15 +372,12 @@ func TestSkillKeepsGoingWhenOnePlaceFails(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	for _, p := range []string{shared, claude} {
-		if err := os.Chmod(p, 0o444); err != nil {
-			t.Fatal(err)
-		}
-	}
+	unlockShared, unlockClaude := lockSkill(t, shared), lockSkill(t, claude)
 	got := runSkill(t, "install")
 	wantStatuses(t, "locked install", got, map[string]string{sharedID: "failed", "claude-code": "failed", "antigravity": "updated"})
 	for _, id := range []string{sharedID, "claude-code"} {
-		if r := got[id]; !strings.Contains(r.Note, r.Path) {
+		// The note names the file (Windows) or its folder (elsewhere).
+		if r := got[id]; !strings.Contains(r.Note, filepath.Dir(r.Path)) {
 			t.Errorf("%s: note %q does not say what failed", id, r.Note)
 		}
 	}
@@ -453,18 +393,12 @@ func TestSkillKeepsGoingWhenOnePlaceFails(t *testing.T) {
 	}
 
 	// Uninstall goes on past a copy another program holds open.
-	for _, p := range []string{shared, claude} {
-		if err := os.Chmod(p, 0o644); err != nil {
-			t.Fatal(err)
-		}
-	}
+	unlockShared()
+	unlockClaude()
 	runSkill(t, "install")
-	f, err := os.Open(anti) // shares reading and writing, not deleting
-	if err != nil {
-		t.Fatal(err)
-	}
+	release := holdSkill(t, anti)
 	got = runSkill(t, "uninstall")
-	f.Close()
+	release()
 	wantStatuses(t, "held uninstall", got, map[string]string{sharedID: "removed", "claude-code": "removed", "antigravity": "failed"})
 	if got["antigravity"].Note == "" {
 		t.Error("antigravity: no reason for failed")
@@ -631,7 +565,7 @@ func TestSkillPickItemsAndSummary(t *testing.T) {
 		}
 	}
 	sum := strings.Join(s.summary([]string{sharedID, "claude-code"}, langEN), "\n")
-	for _, want := range []string{`~\.agents\skills\line-cli`, "write a copy (Claude Code)", "remove (Roo Code, not selected)"} {
+	for _, want := range []string{filepath.Join("~", ".agents", "skills", "line-cli"), "write a copy (Claude Code)", "remove (Roo Code, not selected)"} {
 		if !strings.Contains(sum, want) {
 			t.Errorf("summary lacks %q:\n%s", want, sum)
 		}
@@ -688,14 +622,45 @@ func TestSkillContent(t *testing.T) {
 	}
 	for _, m := range matches {
 		fs, ok := regs[m[1]]
+		if !ok && edition == "open" && slices.Contains(officialOnly, m[1]) {
+			continue // the skill describes the official build
+		}
 		if !ok {
 			t.Errorf("SKILL.md shows 'line %s', which is not a command", m[1])
 			continue
 		}
 		for _, f := range regexp.MustCompile(`(?:^|\s)--?([a-z][a-z-]*)`).FindAllStringSubmatch(m[2], -1) {
-			if fs.Lookup(f[1]) == nil && !map[string]bool{"text": true, "compact": true, "jsonl": true, "ids": true, "out": true, "json": true}[f[1]] {
+			if fs.Lookup(f[1]) == nil && !map[string]bool{"text": true, "compact": true, "jsonl": true, "ids": true, "out": true, "json": true, "account": true}[f[1]] {
 				t.Errorf("SKILL.md shows 'line %s ... --%s', which %s does not define", m[1], f[1], m[1])
 			}
 		}
+	}
+}
+
+// SKILL.md may be a hard link to a file elsewhere: updating the skill must not
+// change that file.
+func TestCopySkillDoesNotWriteThroughAHardLink(t *testing.T) {
+	elsewhere := filepath.Join(t.TempDir(), "notes.md")
+	if err := os.WriteFile(elsewhere, []byte("---\nname: line-cli\n---\nmine\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	dir := filepath.Join(t.TempDir(), "line-cli")
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Link(elsewhere, filepath.Join(dir, "SKILL.md")); err != nil {
+		t.Skip("no hard links here:", err)
+	}
+	if status, err := copySkill(dir); err != nil || status != "updated" {
+		t.Fatalf("%s %v", status, err)
+	}
+	if b, _ := os.ReadFile(elsewhere); string(b) != "---\nname: line-cli\n---\nmine\n" {
+		t.Fatalf("the linked file changed: %d bytes", len(b))
+	}
+	if b, _ := os.ReadFile(filepath.Join(dir, "SKILL.md")); string(b) != linecli.Skill {
+		t.Fatal("the skill was not written")
+	}
+	if entries, _ := os.ReadDir(dir); len(entries) != 1 {
+		t.Fatalf("left %d entries", len(entries))
 	}
 }

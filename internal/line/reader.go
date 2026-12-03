@@ -26,6 +26,16 @@ type threadRoot struct {
 
 func NewReader(db *DB) *Reader { return &Reader{db: db} }
 
+// Provider is the source this reader's database came from. Remote calls for
+// what was read here use it, so they act as the same account even when
+// another account is put in use meanwhile.
+func (r *Reader) Provider() Provider {
+	if r.db != nil && r.db.provider != nil {
+		return r.db.provider
+	}
+	return SelectProvider()
+}
+
 func (r *Reader) query(sql string, params ...any) (*sqlite3.Stmt, error) {
 	st, _, err := r.db.conn.Prepare(sql)
 	if err != nil {
@@ -890,7 +900,7 @@ func (r *Reader) Unread(opt UnreadOptions) ([]UnreadChat, error) {
 			ChatID: cr.id, Name: info.name, Type: info.typ, UnreadCount: cr.unread,
 			Muted: o.muted, Hidden: o.hidden, Boundary: BoundaryNone, Messages: []Message{},
 		}
-		if err := r.fillUnread(&u, perChat, opt.LineStopped); err != nil {
+		if err := r.fillUnread(&u, perChat, opt.LineStopped || r.db.IsNative()); err != nil {
 			return nil, err
 		}
 		out = append(out, u)
@@ -901,7 +911,7 @@ func (r *Reader) Unread(opt UnreadOptions) ([]UnreadChat, error) {
 // fillUnread sets the boundary, counts and messages of one unread chat.
 // Event and unsent rows, which LINE does not count as unread, are returned but
 // neither counted nor charged to perChat.
-func (r *Reader) fillUnread(u *UnreadChat, perChat int, lineStopped bool) error {
+func (r *Reader) fillUnread(u *UnreadChat, perChat int, sourceOffline bool) error {
 	f, err := r.freshness(u.ChatID)
 	if err != nil {
 		return err
@@ -909,17 +919,20 @@ func (r *Reader) fillUnread(u *UnreadChat, perChat int, lineStopped bool) error 
 	if f != nil {
 		u.Stale = f.Stale()
 		u.LastActivityAt, u.NewestStoredAt = tsToIso(f.LastActivity), tsToIso(f.NewestStored)
+		u.LastActivityMs = unixMs(f.LastActivity)
 	}
 	where, params, err := r.unreadBoundary(u)
 	if err != nil {
 		return err
 	}
 	// Online, an open chat's messages after the newest stored one come from
-	// LINE's server; all are newer than any stored message, so unread.
+	// LINE's server; all are newer than any stored message, so unread. A
+	// native login reads an open chat only when line read opens it, as LINE
+	// for PC does.
 	var gap []Message
 	var gapPlain []bool
 	var gapCount int64
-	if r.online() && f != nil && f.behind() && u.Boundary == BoundaryReadMarker {
+	if r.online() && !r.db.IsNative() && f != nil && f.behind() && u.Boundary == BoundaryReadMarker {
 		g, gp, gc, complete, err := r.unreadGap(u.ChatID, f)
 		if err != nil {
 			return err
@@ -946,7 +959,7 @@ func (r *Reader) fillUnread(u *UnreadChat, perChat int, lineStopped bool) error 
 	}
 	u.MissingCount = max(0, u.UnreadCount-u.AvailableCount)
 	exact := u.Boundary == BoundaryFirstUnread || u.Boundary == BoundaryReadMarker
-	u.FullySynced = exact && u.MissingCount == 0 && !u.Stale && !lineStopped
+	u.FullySynced = exact && u.MissingCount == 0 && !u.Stale && !sourceOffline
 	quota := min(want, int64(perChat))
 	whole := exact && quota == want // the whole range fits, events before the first unread one included
 	if quota == 0 && !whole {
@@ -972,7 +985,7 @@ func (r *Reader) fillUnread(u *UnreadChat, perChat int, lineStopped bool) error 
 		u.Messages = append(u.Messages, gap[i])
 	}
 
-	ms, err := r.query("SELECT *, "+sqlEventOrUnsent+" AS linecli_event FROM _message WHERE "+where+" ORDER BY _createdTime DESC", params...)
+	ms, err := r.query("SELECT *, "+sqlEventOrUnsent+" AS linecli_event FROM _message WHERE "+where+" ORDER BY _createdTime DESC, CAST(_id AS INTEGER) DESC", params...)
 	if err != nil || ms == nil {
 		reverse(u.Messages)
 		return err
@@ -1017,14 +1030,16 @@ func (r *Reader) unreadBoundary(u *UnreadChat) (string, []any, error) {
 			firstUnread = "" // not a message id in open chats
 		}
 		switch {
+		// Messages are ordered by time, then by id: several can share a
+		// millisecond.
 		case firstUnread != "" && st.ColumnType(2) != sqlite3.NULL:
 			u.Boundary = BoundaryFirstUnread
-			where += " AND _createdTime>=?"
-			params = append(params, st.ColumnInt64(2))
+			where += " AND (_createdTime>? OR _createdTime=? AND CAST(_id AS INTEGER)>=CAST(? AS INTEGER))"
+			params = append(params, st.ColumnInt64(2), st.ColumnInt64(2), firstUnread)
 		case st.ColumnType(3) != sqlite3.NULL:
 			u.Boundary = BoundaryReadMarker
-			where += " AND _createdTime>?"
-			params = append(params, st.ColumnInt64(3))
+			where += " AND (_createdTime>? OR _createdTime=? AND CAST(_id AS INTEGER)>CAST(? AS INTEGER))"
+			params = append(params, st.ColumnInt64(3), st.ColumnInt64(3), st.ColumnText(1))
 		case firstUnread != "" || st.ColumnText(1) != "":
 			u.Boundary = BoundaryNotStored
 		}

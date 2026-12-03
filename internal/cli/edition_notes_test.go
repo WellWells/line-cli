@@ -8,6 +8,10 @@ import (
 	"github.com/WellWells/line-cli/internal/line"
 )
 
+// officialOnly are the commands of the official build alone: line-cli's own
+// sign-in and its accounts, and polls. The open edition reads LINE for PC.
+var officialOnly = []string{"login", "logout", "accounts", "switch", "sync", "polls"}
+
 // useEdition makes the notes read as in that build, so both wordings are
 // tested in both builds.
 func useEdition(t *testing.T, e string) {

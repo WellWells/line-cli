@@ -8,6 +8,8 @@ import (
 )
 
 type FileHit struct {
+	// Account names the account the row comes from, with --account all.
+	Account           string `json:"account,omitempty"`
 	ChatID            string `json:"chat_id"`
 	ChatName          string `json:"chat_name"`
 	ChatType          string `json:"chat_type"`
@@ -16,6 +18,7 @@ type FileHit struct {
 	Filename          string `json:"filename"`
 	FileSize          *int64 `json:"file_size,omitempty"`
 	SentAt            string `json:"sent_at,omitempty"`
+	SentMs            int64  `json:"-"` // SentAt in Unix milliseconds
 	ExpiresAt         string `json:"expires_at,omitempty"`
 	Expired           bool   `json:"expired"`
 	E2EE              bool   `json:"e2ee,omitempty"`
@@ -62,7 +65,8 @@ func (r *Reader) FindFile(opt FindFileOptions) ([]FileHit, error) {
 	if err := r.buildOwnMids(); err != nil {
 		return nil, err
 	}
-	var where = []string{"_contentType=?"}
+	// An unsent file is not shown, as in read and search.
+	var where = []string{"_contentType=?", "NOT " + sqlUnsent}
 	var params = []any{int64(14)}
 	if opt.ChatID != "" {
 		chatID, err := r.ResolveChat(opt.ChatID, false)
@@ -102,14 +106,8 @@ func (r *Reader) FindFile(opt FindFileOptions) ([]FileHit, error) {
 		where = append(where, "_createdTime<=?")
 		params = append(params, untilMs(opt.UntilTs))
 	}
-	for _, term := range []string{strings.TrimSpace(opt.Query), strings.TrimPrefix(strings.TrimSpace(opt.Ext), ".")} {
-		if term == "" || strings.ContainsAny(term, `"\`) {
-			continue
-		}
-		pat := "%" + escapeLike(term) + "%"
-		where = append(where, `(_contentInfo LIKE ? ESCAPE '\' OR _contentMetadata LIKE ? ESCAPE '\' OR _text LIKE ? ESCAPE '\')`)
-		params = append(params, pat, pat, pat)
-	}
+	// The name is matched after it is decoded, not in SQL: LIKE folds ASCII
+	// only and sees JSON escapes, not the characters they stand for.
 	scanLimit := saneLimit(opt.Limit, DefaultFindFileLimit)
 	order := "DESC"
 	if strings.EqualFold(opt.Order, "asc") {
@@ -127,8 +125,8 @@ func (r *Reader) FindFile(opt FindFileOptions) ([]FileHit, error) {
 	defer st.Close()
 	idx := colIndex(st)
 	nowMs := time.Now().UnixMilli()
-	q := strings.ToLower(strings.TrimSpace(opt.Query))
-	ext := strings.ToLower(strings.TrimPrefix(opt.Ext, "."))
+	q := foldString(strings.TrimSpace(opt.Query))
+	ext := foldString(strings.TrimPrefix(strings.TrimSpace(opt.Ext), "."))
 	var out []FileHit
 	for st.Step() {
 		if len(out) >= scanLimit {
@@ -138,7 +136,7 @@ func (r *Reader) FindFile(opt FindFileOptions) ([]FileHit, error) {
 		if name == "" {
 			continue
 		}
-		lname := strings.ToLower(name)
+		lname := foldString(name)
 		if q != "" && !strings.Contains(lname, q) {
 			continue
 		}
@@ -156,6 +154,7 @@ func (r *Reader) FindFile(opt FindFileOptions) ([]FileHit, error) {
 			Filename: name,
 			FileSize: metaNumber(meta, "FILE_SIZE"),
 			SentAt:   tsToIso(st.ColumnInt64(idx["_createdTime"])),
+			SentMs:   unixMs(st.ColumnInt64(idx["_createdTime"])),
 			FromMe:   from != "" && r.ownMids[from],
 			ID:       st.ColumnText(idx["_id"]),
 		}
@@ -172,7 +171,7 @@ func (r *Reader) FindFile(opt FindFileOptions) ([]FileHit, error) {
 			}
 		}
 		if opt.LocalSearch {
-			hit.LocalPath = downloadedPath(st.ColumnText(idx["_contentInfo"]), hit.FileSize)
+			hit.LocalPath = r.db.downloadedPath(st.ColumnText(idx["_contentInfo"]), hit.FileSize)
 			if hit.LocalPath == "" && hit.FileSize != nil {
 				hit.ProbableLocalPath = findLocalFile(name, *hit.FileSize)
 			}
@@ -184,7 +183,7 @@ func (r *Reader) FindFile(opt FindFileOptions) ([]FileHit, error) {
 
 // downloadedPath returns the path LINE recorded when this PC saved the file
 // (_contentInfo.downloadedPath), if that file still exists with the recorded size.
-func downloadedPath(contentInfo string, fileSize *int64) string {
+func (db *DB) downloadedPath(contentInfo string, fileSize *int64) string {
 	ci := parseMeta(contentInfo)
 	p := metaString(ci, "downloadedPath")
 	if p == "" {
@@ -197,8 +196,17 @@ func downloadedPath(contentInfo string, fileSize *int64) string {
 	if size == nil {
 		return ""
 	}
-	if fi, err := os.Stat(p); err == nil && !fi.IsDir() && fi.Size() == *size {
-		return p
+	stat, localPath := os.Stat, p
+	if db.mediaRoot != "" {
+		cache, err := os.OpenRoot(db.mediaRoot)
+		if err != nil {
+			return ""
+		}
+		defer cache.Close()
+		stat, localPath = cache.Stat, filepath.Join(db.mediaRoot, p)
+	}
+	if fi, err := stat(p); err == nil && fi.Mode().IsRegular() && fi.Size() == *size {
+		return localPath
 	}
 	return ""
 }

@@ -3,8 +3,6 @@ package cli
 import (
 	"os"
 	"strings"
-
-	"golang.org/x/sys/windows"
 )
 
 // lang is the language of the help people read. JSON, errors and stderr notes
@@ -20,7 +18,7 @@ const (
 func (l lang) pick(s [2]string) string { return s[l] }
 
 // detectLang reads LINECLI_LANG, then LANGUAGE, LC_ALL, LC_MESSAGES and LANG,
-// then the user's Windows display languages. The first language found decides:
+// then the system's display languages. The first language found decides:
 // Chinese of any region is langZhTW, anything else langEN.
 func detectLang(getenv func(string) string, system func() []string) lang {
 	for _, k := range []string{"LINECLI_LANG", "LANGUAGE", "LC_ALL", "LC_MESSAGES", "LANG"} {
@@ -51,13 +49,18 @@ func langOf(tag string) lang {
 	return langEN
 }
 
-// systemLanguages lists the user's Windows display languages, preferred first.
-func systemLanguages() []string {
-	langs, err := windows.GetUserPreferredUILanguages(windows.MUI_LANGUAGE_NAME)
-	if err != nil {
-		return nil
-	}
-	return langs
-}
-
 func userLang() lang { return detectLang(os.Getenv, systemLanguages) }
+
+// parseAppleLanguages reads what 'defaults read -g AppleLanguages' prints, a
+// property list array such as ( "zh-Hant-TW", en ), into its tags.
+func parseAppleLanguages(out string) []string {
+	var tags []string
+	for _, ln := range strings.Split(out, "\n") {
+		ln = strings.Trim(strings.TrimSpace(ln), ",")
+		ln = strings.Trim(strings.TrimSpace(ln), `"`)
+		if ln != "" && ln != "(" && ln != ")" {
+			tags = append(tags, ln)
+		}
+	}
+	return tags
+}

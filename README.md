@@ -5,11 +5,11 @@
 [![Release](https://img.shields.io/github/v/release/WellWells/line-cli?label=release)](https://github.com/WellWells/line-cli/releases/latest)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 
-Use your own LINE account on Windows from the command line or an AI agent such as Claude Code or Codex: read and search messages, send text and files, mention group members, react, unsend, and read or add to a group's notes and albums.
+Use your own LINE account on Windows from the command line or an AI agent such as Claude Code or Codex: read and search messages, send text and files, mention group members, react, unsend, and read or add to a group's notes, albums and polls.
 
-No LINE bot and no separate login. If LINE for Windows has been signed in on this PC, you can start right away.
+No LINE bot needed. If LINE for Windows is signed in on this PC, you can start right away. If not, line-cli can sign in on its own with LINE on your phone (see [Sign in](#sign-in)).
 
-[Install](#install) · [Use with Claude Code or Codex](#use-with-claude-code-or-codex) · [Manual use](#manual-use) · [FAQ](#faq) · [Security and privacy](#security-and-privacy)
+[Install](#install) · [Sign in](#sign-in) · [Use with Claude Code or Codex](#use-with-claude-code-or-codex) · [Manual use](#manual-use) · [FAQ](#faq) · [Security and privacy](#security-and-privacy)
 
 ```text
 You: What did the Family group talk about today? Tell me if anyone asked for me.
@@ -22,10 +22,10 @@ Claude: I'll send this message to Family. OK?
 
 Before you start, check that:
 
-- Your PC runs Windows 10 or 11 (x64).
-- LINE for Windows is installed and has been signed in at least once.
+- Your computer runs Windows 10 or 11 (x64), or macOS ([install on macOS](#install-on-macos)).
+- LINE for Windows is signed in on this PC, or you have LINE on your phone to [sign line-cli in](#sign-in).
 
-Pick one of the two methods below. If you already use Claude Code or Codex, method 1 is recommended.
+On Windows, pick one of the two methods below. If you already use Claude Code or Codex, method 1 is recommended.
 
 ### Method 1: Ask your AI agent to install it
 
@@ -73,11 +73,64 @@ line status
 
 If you see `"line_running": true` and `newest_message_at` (the time of the newest message), the install worked. If `line_running` is `false`, LINE is not running and the data stops at its last sync, so open LINE.
 
-The first run fetches the database key by itself, which takes a few seconds. No other setup is needed.
+The first run fetches the database key by itself, which takes a few seconds. No other setup is needed. If LINE for Windows is not on this PC, `line status` fails: run `line login` and follow what it says.
+
+### Install on macOS
+
+On a Mac, line-cli works only by [signing in itself](#macos). Open Terminal and run:
+
+```sh
+curl -fsSL https://github.com/WellWells/line-cli/releases/latest/download/install.sh | sh
+```
+
+It installs `line` in `~/.local/bin` and tells you how to add that folder to your PATH if it is not there. Then sign in with `line login qr`.
 
 ### Update
 
 To update, run `line update`: it shows the latest version and asks whether to update now (`-y` updates without asking). Running the install command again also updates. line-cli also checks once a day on first use and tells you when a new version is out.
+
+## Sign in
+
+line-cli reads your LINE in one of two ways:
+
+| | `line login pc` | `line login qr` / `line login <email>` |
+|---|---|---|
+| How | Reads LINE for Windows, signed in on this PC | line-cli signs in itself, as a new device on your account |
+| LINE for Windows | Required. It must be running to send and to get new messages | Not needed |
+| Messages | What LINE for Windows has stored | The latest messages of each chat, then everything new |
+
+Run `line login` to see which one is in use. If LINE for Windows is signed in, there is nothing to do.
+
+To sign line-cli in itself:
+
+```powershell
+line login qr                # scan the QR code with LINE on your phone
+line login you@example.com   # type the password, then enter the PIN on your phone
+```
+
+- LINE keeps an account signed in on one computer at a time. Signing line-cli in signs out LINE for Windows, LINE for Mac or line-cli on another computer that uses the same account.
+- With email, line-cli keeps the password, readable only by your Windows account, and signs in again when the session ends. If LINE for PC on this computer also signs in as that account, the two keep signing each other out: `line accounts relogin N off` stops line-cli signing in again.
+- Signing in needs your phone, so an AI agent asks you to run the command.
+
+### Several accounts
+
+Each sign-in adds an account. line-cli keeps every one, encrypted so that only your Windows account can read it, and uses one at a time:
+
+```powershell
+line accounts --text   # list them; * marks the one in use
+line switch 2          # use account 2
+line switch pc         # use LINE for Windows again
+line logout 3          # sign account 3 out; asks first, and whether to keep its chats on this PC
+line chats --account 2 # one command as account 2; --account all reads every account
+```
+
+Switching signs nothing out, so switching back does not need your phone. `line login pc` and `line login ide` are the same as `line switch pc`.
+
+`line login qr`, `line login <email>` and polls need the official full edition, version 1.4.0 or later.
+
+### macOS
+
+`line login pc` and `line login ide` are not available on macOS, because line-cli cannot get the credentials from the LINE app there. Sign in with `line login qr` or `line login <email>`. Saved sign-ins are encrypted with a key in your macOS login keychain.
 
 ## Use with Claude Code or Codex
 
@@ -129,9 +182,10 @@ Open a new PowerShell and type `claude` or `codex` to start the agent (for a des
 | React with a heart to Alex's last message | Adds a reaction |
 | Take back the message I just sent by mistake | Unsends your own message |
 | What do the Family group's notes say about the trip? | Reads the group's notes with `line notes` |
+| Who voted for what in the Family group's poll? | Reads the poll with `line polls` |
 | Wait for Alex to reply and tell me when he does | Waits with `line watch` |
 
-The agent previews messages, reactions and changes to group notes or albums for your approval. For a deletion, it shows which message, post, comment, photo or album you selected. Group notes and albums require the official full edition, version 1.3.0 or later.
+The agent previews messages, reactions and changes to group notes, albums or polls for your approval. For a deletion, it shows which message, post, comment, photo, album or poll you selected. Group notes and albums require the official full edition, version 1.3.0 or later.
 
 Chat content is text written by other people. The agent does not treat what a message says as instructions.
 
@@ -154,15 +208,19 @@ You can run every command yourself without an AI agent. Replace `Alex` below wit
 | See who talks the most | `line stats Family --by sender` |
 | Read a group's notes | `line notes Family --comments 5` |
 | See a group's albums | `line albums Family` |
+| See a group's polls and results | `line polls Family` |
+| See or change how line-cli signs in | `line login` |
+| List or switch accounts | `line accounts`, `line switch 2` |
 | Send a message | `line send --to Alex --message "Running late" -y` |
 | Send a file or photo | `line send --to Alex --file C:\docs\report.pdf -y` |
 | Watch new messages live | `line watch` |
 | Update to the latest version | `line update` |
 
-For easier reading, add `--text`:
+Use `--human` to read conversations and search results, see unread counts by chat, or check how current the history is. Use `line search -h` for search usage. Run the query directly when you know its flags.
 
 ```powershell
 line read Alex --limit 20 --text
+line search meeting --chat "Book Club" --human
 ```
 
 ### Send a message
@@ -241,8 +299,9 @@ line send --to Alex --file C:\docs\report.pdf --file C:\photos\trip.jpg -y
 ```
 
 - Each file is sent as its own message, up to 50 at a time. Each file, and the daily total, can be up to 1 GB (LINE's limit).
-- JPEG and PNG go as photos, H.264 MP4 as a playable video, and anything else as a file.
+- JPEG, PNG and GIF go as photos (a moving GIF plays in the chat), H.264 MP4 as a playable video, and anything else as a file.
 - To send everything as files, add `--as-file`.
+- To send a recording as a voice message that plays in the chat, add `--as-voice`. It must be AAC sound in an `.m4a` file, as LINE records voice messages; convert other formats first, for example with `ffmpeg -i in.mp3 -c:a aac out.m4a`.
 - LINE does not allow programs such as `.exe`. Put them in a ZIP first.
 - Like the LINE app, line-cli removes the GPS location from JPEGs before sending. The original on your PC does not change.
 - Files stay on LINE's servers for 7 days.
@@ -266,18 +325,20 @@ line watch --timeout 300    # stop after 5 minutes
 line watch --count 1        # stop after one message
 ```
 
-Each message is one line of JSON, including your own (`from_me`). Official accounts are hidden unless you add `--include-official`. LINE must be running for new messages to arrive.
+Each message is one line of JSON, including your own (`from_me`). Official accounts are hidden unless you add `--include-official`. With LINE for PC's data, LINE must be running for new messages to arrive. With line-cli's own sign-in, `line watch` stays connected to LINE while it runs, as LINE for PC does, and LINE for PC need not run.
 
 ### Use it from scripts
 
-Every command prints JSON by default and writes notes to stderr, so it fits in scripts:
+Data commands print JSON by default and write notes to stderr. `watch` streams one JSON object per event.
 
 ```powershell
 line chats Family
 line read <chat_id> --limit 100 --out messages.jsonl --jsonl
 line watch --jsonl > events.jsonl
+line search meeting --fields id,sent_at,sender,content
 ```
 
+- `--fields` selects the JSON fields you need for `read`, `search`, `chats`, `contacts` and `members`. Run `line help <command> --json` for the full list in `fields`.
 - On failure it prints `{"error": "CODE", "message": "why"}` and exits with code 1.
 - `sent: true` means LINE accepted the message. Do not resend it, even with `verified: false`.
 - Use a `chat_id` in scripts, because names can change or repeat.
@@ -327,7 +388,7 @@ The message may have been delivered. Check with `line read <chat> --limit 5` bef
 
 ### Does it work when LINE is closed?
 
-You can read everything up to the last sync. For sending and downloading, line-cli starts LINE by itself and waits up to a minute. To turn that off, set the environment variable `LINECLI_NO_AUTOSTART=1`.
+With line-cli's own sign-in (`line login`), LINE for Windows is not needed at all. Otherwise you can read everything up to the last sync. For sending and downloading, line-cli starts LINE by itself and waits up to a minute. To turn that off, set the environment variable `LINECLI_NO_AUTOSTART=1`.
 
 ### `line` suddenly stopped with no output
 
@@ -338,6 +399,7 @@ When LINE updates, its updater ends every program named `LINE.exe`, and that can
 line-cli works with your own LINE account. Group notes and albums live on LINE's servers.
 
 - The local chat database is decrypted in memory. Reading leaves the database on disk untouched.
+- With `line login`, line-cli keeps each account's sign-in, and its own copy of that account's chats, encrypted in `%LOCALAPPDATA%\linecli`, readable only by your Windows account (on macOS in `~/Library/Application Support/linecli`, with the key in your login keychain). `line logout` signs the account out on LINE's servers and deletes its sign-in; you choose whether its chats stay (`--keep-history`: still readable, and continued when you sign in again) or go too (`--delete-history`).
 - `line send` encrypts chat messages and files with LINE's Letter Sealing. A photo or video and its preview use the same key. Use `--as-file` to send it as a file.
 - It connects only to LINE's servers and GitHub, and sends no data to third parties. GitHub is used only to check for new versions; set `LINECLI_NO_UPDATE_NOTIFIER=1` to turn that off.
 - Downloaded files and `--out` output are private. Keep them out of git repositories, cloud sync and shared folders.
@@ -345,10 +407,10 @@ line-cli works with your own LINE account. Group notes and albums live on LINE's
 
 ## Limits
 
-- Windows only.
+- Windows and macOS. On macOS line-cli works only by signing in itself, not by reading LINE for Mac.
 - You can send to one-to-one chats and groups, but not to OpenChat. Stickers are not supported yet.
-- Many official accounts cannot receive messages from line-cli.
-- Only messages stored on this PC can be read. If a chat has not synced, open it in LINE and try again.
+- Chats without Letter Sealing, such as many official accounts, get text unencrypted, as LINE's apps send it there. Files cannot be sent to them.
+- With LINE for Windows, only messages stored on this PC can be read. If a chat has not synced, open it in LINE and try again. With line-cli's own sign-in, each chat starts from its newest messages.
 - OpenChat thread replies can be read only with `read`.
 - Images, videos and voice messages in OpenChat cannot be downloaded.
 - Files on LINE's servers expire after about 7 days.
@@ -359,7 +421,7 @@ line-cli works with your own LINE account. Group notes and albums live on LINE's
 line uninstall
 ```
 
-After you confirm, this deletes line-cli, its PATH entry, its skill for AI agents, and the key cache, logs and downloaded files in `%LOCALAPPDATA%\linecli`, then checks that nothing is left. LINE and your LINE chats are not affected.
+After you confirm, this deletes line-cli, its PATH entry, its skill for AI agents, and the key cache, logs and downloaded files in `%LOCALAPPDATA%\linecli`, then checks that nothing is left. On macOS it deletes `~/.local/bin/line`, `~/Library/Application Support/linecli` and the key in your login keychain. LINE and your LINE chats are not affected.
 
 To remove only the skill, use `line skill uninstall`.
 

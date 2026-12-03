@@ -6,6 +6,7 @@ import (
 	"errors"
 	"image"
 	"image/draw"
+	_ "image/gif" // register the GIF decoder
 	"image/jpeg"
 	_ "image/png" // register the PNG decoder
 	"os"
@@ -27,9 +28,11 @@ func photoExt(ext string) bool { return ext == "jpg" || ext == "jpeg" || ext == 
 type photo struct {
 	width, height int // as displayed, after the EXIF orientation
 	preview       []byte
+	animated      bool // a GIF of more than one frame
 }
 
-// makePhoto decodes a JPEG or PNG and makes its JPEG preview.
+// makePhoto decodes a JPEG, PNG or GIF and makes its JPEG preview (a GIF's
+// is its first frame).
 func makePhoto(path, ext string) (photo, error) {
 	b, err := os.ReadFile(path)
 	if err != nil {
@@ -40,8 +43,8 @@ func makePhoto(path, ext string) (photo, error) {
 		return photo{}, errors.New("not a readable image")
 	}
 	want := "jpeg"
-	if ext == "png" {
-		want = "png"
+	if ext == "png" || ext == "gif" {
+		want = ext
 	}
 	if format != want {
 		return photo{}, errors.New("the content is " + format + ", not " + want)
@@ -67,7 +70,53 @@ func makePhoto(path, ext string) (photo, error) {
 	if orient >= 5 {
 		w, h = h, w
 	}
-	return photo{width: w, height: h, preview: out.Bytes()}, nil
+	return photo{width: w, height: h, preview: out.Bytes(), animated: format == "gif" && gifFrames(b) > 1}, nil
+}
+
+// gifFrames counts a GIF's frames (image descriptors) by walking its blocks,
+// without decoding them; it stops counting at 2.
+func gifFrames(b []byte) int {
+	if len(b) < 13 {
+		return 0
+	}
+	p := 13
+	if f := b[10]; f&0x80 != 0 { // global color table
+		p += 3 << (f&7 + 1)
+	}
+	n := 0
+	for p < len(b) && n < 2 {
+		switch b[p] {
+		case 0x21: // extension: introducer, label, data sub-blocks
+			p = skipGIFSubBlocks(b, p+2)
+		case 0x2C: // image descriptor, local color table, LZW code size, data
+			n++
+			if p+10 > len(b) {
+				return n
+			}
+			f := b[p+9]
+			p += 10
+			if f&0x80 != 0 {
+				p += 3 << (f&7 + 1)
+			}
+			p = skipGIFSubBlocks(b, p+1)
+		default: // the trailer, or something broken
+			return n
+		}
+	}
+	return n
+}
+
+// skipGIFSubBlocks returns the position after the data sub-blocks at p.
+func skipGIFSubBlocks(b []byte, p int) int {
+	for p < len(b) {
+		size := int(b[p])
+		p++
+		if size == 0 {
+			break
+		}
+		p += size
+	}
+	return p
 }
 
 // downscale box-filters img so its longer side is at most maxSide (it never

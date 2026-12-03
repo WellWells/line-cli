@@ -10,17 +10,26 @@ import (
 )
 
 type DB struct {
-	conn    *sqlite3.Conn
-	cleanup func()
-	path    string
-	master  key
-	stamp   dbStamp
+	conn         *sqlite3.Conn
+	cleanup      func()
+	path         string
+	master       key
+	stamp        dbStamp
+	mediaRoot    string // when set, recorded media paths are relative to this account's cache
+	nativeReopen func() (*DB, error)
+	// provider is where this database came from. Remote calls made for what
+	// was read here use it, so a line switch meanwhile cannot mix accounts.
+	provider Provider
 }
+
+// IsNative reports whether this database belongs to line-cli's own login.
+func (db *DB) IsNative() bool { return db.nativeReopen != nil }
 
 func (db *DB) Close() error {
 	err := db.conn.Close()
 	if db.cleanup != nil {
 		db.cleanup()
+		db.cleanup = nil
 	}
 	return err
 }
@@ -42,20 +51,6 @@ func readPageSize(f interface {
 	return ps, nil
 }
 
-// Open opens LINE's database. Without a usable cached key it gets the key from
-// LINE's memory, starting LINE first if it does not run and mayStartLine is set.
-func Open(notify func(string), mayStartLine bool) (*DB, error) {
-	loc, err := Locate()
-	if err != nil {
-		return nil, err
-	}
-	master, err := resolveKey(loc.MainEdb, false, mayStartLine, notify)
-	if err != nil {
-		return nil, err
-	}
-	return openWith(loc.MainEdb, master)
-}
-
 // openWith is the one place a DB is opened: it records the on-disk state
 // before reading so Changed can detect a checkpoint during the command.
 func openWith(mainEdb string, master key) (*DB, error) {
@@ -75,10 +70,17 @@ func openWith(mainEdb string, master key) (*DB, error) {
 // Reopen opens a fresh connection to the same database. A connection sees the
 // WAL as it was when opened, so rows LINE writes later need a new one.
 func (db *DB) Reopen() (*DB, error) {
+	if db.nativeReopen != nil {
+		return db.nativeReopen()
+	}
 	if db.path == "" {
 		return nil, &Error{Code: ErrDBUnreadable, Message: "cannot reopen database"}
 	}
-	return openWith(db.path, db.master)
+	again, err := openWith(db.path, db.master)
+	if again != nil {
+		again.provider = db.provider
+	}
+	return again, err
 }
 
 func openImage(mainEdb string, master key) (*DB, error) {
@@ -121,31 +123,4 @@ func prepareConn(conn *sqlite3.Conn) error {
 		return &Error{Code: ErrDBUnreadable, Message: "cannot configure database connection"}
 	}
 	return nil
-}
-
-// OpenCached opens the database with the cached key only: it never scans
-// LINE's memory. It returns a nil DB when no cached key decrypts the database.
-func OpenCached() (*DB, error) {
-	loc, err := Locate()
-	if err != nil {
-		return nil, err
-	}
-	m, ok, err := cachedKey(loc.MainEdb)
-	if err != nil || !ok {
-		return nil, err
-	}
-	return openWith(loc.MainEdb, m)
-}
-
-func cachedKey(mainEdb string) (key, bool, error) {
-	page1, _, err := readFirstPage(mainEdb)
-	if err != nil {
-		return key{}, false, err
-	}
-	stored, ok := loadStoredKey()
-	if !ok {
-		return key{}, false, nil
-	}
-	m, ok := verifyPassphrase(page1, stored)
-	return m, ok, nil
 }

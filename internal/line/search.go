@@ -45,12 +45,13 @@ END`
 
 // visibleSQL is the text search matches for a row: what read shows as content,
 // file name, link preview, post title or description, contact card name or bot
-// alt text. Metadata keys and FLEX/MARKUP JSON are never searched. Unsent rows
+// alt text. Metadata keys and FLEX/MARKUP JSON are never searched; a link
+// preview entry that is not an object is skipped. Unsent rows
 // show nothing; of event rows only a renamed event's new name is matched.
 var visibleSQL = `CASE
  WHEN ` + sqlUnsent + ` THEN ''
  WHEN ` + sqlEvent + ` THEN coalesce(` + renamedSQL + `,'')
- WHEN _contentType=0 THEN coalesce(_text,'') || CASE WHEN json_valid(_urlPreview) THEN coalesce((SELECT group_concat(coalesce(json_extract(value,'$.title'),'') || char(10) || coalesce(json_extract(value,'$.desc'),''), char(10)) FROM json_each(_urlPreview,'$.urlPreview')),'') ELSE '' END
+ WHEN _contentType=0 THEN coalesce(_text,'') || CASE WHEN json_valid(_urlPreview) THEN coalesce((SELECT group_concat(coalesce(json_extract(value,'$.title'),'') || char(10) || coalesce(json_extract(value,'$.desc'),''), char(10)) FROM json_each(_urlPreview,'$.urlPreview') WHERE type='object'),'') ELSE '' END
  WHEN _contentType IN (1,2,3,7) THEN ''
  WHEN _contentType=14 THEN coalesce(` + jsonText("_contentInfo", "fileName") + `,` + metaText("FILE_NAME", "fileName") + `,'') || char(10) || coalesce(_text,'')
  WHEN _contentType=13 THEN coalesce(` + metaText("displayName") + `,_text,'')
@@ -61,7 +62,7 @@ var visibleSQL = `CASE
 END`
 
 // urlSQL selects text messages with a URL or a link preview that has a title or description.
-const urlSQL = `_contentType=0 AND ` + sqlPlainKind + ` AND (_text LIKE '%http://%' OR _text LIKE '%https://%' OR (json_valid(_urlPreview) AND EXISTS (SELECT 1 FROM json_each(_urlPreview,'$.urlPreview') WHERE json_extract(value,'$.title')<>'' OR json_extract(value,'$.desc')<>'')))`
+const urlSQL = `_contentType=0 AND ` + sqlPlainKind + ` AND (_text LIKE '%http://%' OR _text LIKE '%https://%' OR (json_valid(_urlPreview) AND EXISTS (SELECT 1 FROM json_each(_urlPreview,'$.urlPreview') WHERE type='object' AND (json_extract(value,'$.title')<>'' OR json_extract(value,'$.desc')<>''))))`
 
 // SearchTypeNames lists the values search --type accepts: every output type,
 // url (messages with a URL), notice (code-18 chat notices, also type_18) and

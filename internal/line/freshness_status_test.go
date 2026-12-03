@@ -49,3 +49,22 @@ func TestStatusRetriesUnreadableOnce(t *testing.T) {
 		t.Fatalf("no cached key: err=%v %+v", err, s)
 	}
 }
+
+// A database that changes during every read gives no status, not one that
+// may mix two versions.
+func TestStatusRefusesReadThatChangedTwice(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "main.edb")
+	if err := os.WriteFile(path, []byte("x"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	calls := 0
+	err := (&Status{}).fromDB(func() (*DB, error) {
+		calls++
+		db := newFakeDB(t)
+		db.path = path // its zero stamp never matches the file
+		return db, nil
+	})
+	if le, ok := AsError(err); !ok || le.Code != ErrDBLocked || calls != 2 {
+		t.Fatalf("err=%v calls=%d", err, calls)
+	}
+}

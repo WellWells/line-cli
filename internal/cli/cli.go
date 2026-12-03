@@ -21,21 +21,60 @@ import (
 )
 
 type runCtx struct {
-	out     io.Writer // command output: stdout, or a buffer saved to --out FILE
-	stdout  io.Writer
-	err     io.Writer
-	text    bool
-	jsonl   bool
-	compact bool
-	ids     bool // --ids: sender_id on every row, not only where a name is shared
-	outFile string
-	outTmp  *os.File // created next to outFile when --out is parsed, renamed onto it at the end
-	saved   bytes.Buffer
-	sum     outSummary
-	cmd     string
-	offline bool // --offline: nothing may reach the network, so LINE is not started either
+	out          io.Writer // command output: stdout, or a buffer saved to --out FILE
+	stdout       io.Writer
+	err          io.Writer
+	text         bool
+	jsonl        bool
+	compact      bool
+	ids          bool // --ids: sender_id on every row, not only where a name is shared
+	asJSON       bool // --json: the default JSON, chosen explicitly (formats.go)
+	human        bool // --human: a readable view for people (human.go)
+	fieldsArg    string
+	fieldsGiven  bool
+	fields       []string         // --fields, checked: the top-level JSON fields to keep
+	humanChat    line.ChatSummary // read --human: the chat read
+	outPaths     []string         // --out values, in order, until the output format is validated
+	outFile      string
+	outTmp       *os.File // created next to outFile before running the command, renamed onto it at the end
+	saved        bytes.Buffer
+	sum          outSummary
+	cmd          string
+	offline      bool   // --offline: nothing may reach the network, so LINE is not started either
+	account      string // --account: the account this command reads or writes as, or all
+	notePrefix   string // names the account a note is about, with --account all
+	savedHistory bool   // this account's history has no live sync source
+	caughtUp     bool   // the history was brought up to date already in this command
 	// dataAsOf is set when LINE is not running: the newest database write.
 	dataAsOf string
+	// stdoutW is rc.out while it is stdout; it keeps the first write error.
+	stdoutW *outWriter
+}
+
+// outWriter passes writes on and keeps the first error, so a command whose
+// --text output did not get out does not exit 0.
+type outWriter struct {
+	w   io.Writer
+	err error
+}
+
+func (o *outWriter) Write(p []byte) (int, error) {
+	if o.err != nil {
+		return 0, o.err
+	}
+	n, err := o.w.Write(p)
+	if err != nil {
+		o.err = err
+	}
+	return n, err
+}
+
+// outFailed is the error of the first write to stdout that failed, if any.
+func (rc *runCtx) outFailed() error {
+	if rc.stdoutW == nil {
+		return nil
+	}
+	return rc.stdoutW.err
 }
 
 // outSummary is printed on stdout instead of the output when --out FILE is set.
@@ -64,11 +103,13 @@ func Run(args []string, stdout, stderr io.Writer) int {
 func run(args []string, stdout, stderr io.Writer) (int, *runCtx) {
 	runMu.Lock()
 	defer runMu.Unlock()
-	rc := &runCtx{out: stdout, stdout: stdout, err: stderr}
+	ow := &outWriter{w: stdout}
+	rc := &runCtx{out: ow, stdout: stdout, err: stderr, stdoutW: ow}
 	active = rc
 	defer func() {
 		active = nil
 		rc.dropOut()
+		rc.leaveAccount()
 	}()
 	n, err := rc.leadingFlags(args)
 	if err != nil {
@@ -77,6 +118,11 @@ func run(args []string, stdout, stderr io.Writer) (int, *runCtx) {
 	code := rc.dispatch(args[n:])
 	if code == 0 && rc.outFile != "" {
 		return rc.saveOut(), rc
+	}
+	if err := rc.outFailed(); err != nil && code == 0 {
+		// Whatever the command did is done; only its output is lost.
+		rc.notify("error: the output could not be written (" + err.Error() + "); the command itself ran, so check before running it again")
+		code = 1
 	}
 	return code, rc
 }
@@ -128,8 +174,12 @@ func globalFlags(fs *flag.FlagSet) {
 			fs.BoolVar(p, name, *p, "")
 		}
 	}
+	rc.accountFlag(fs)
 	if fs.Lookup("out") == nil {
-		fs.Func("out", "", rc.setOutFile)
+		fs.Func("out", "", func(path string) error {
+			rc.outPaths = append(rc.outPaths, path)
+			return nil
+		})
 	}
 }
 
@@ -155,6 +205,17 @@ func (rc *runCtx) leadingFlags(args []string) (int, error) {
 		i += n
 	}
 	return i, nil
+}
+
+// prepareOut keeps the validation order of --out before and after the command;
+// the last accepted path is the one that receives the output.
+func (rc *runCtx) prepareOut(paths []string) error {
+	for _, path := range paths {
+		if err := rc.setOutFile(path); err != nil {
+			return invalid(fmt.Sprintf("invalid value %q for flag -out: %v", path, err))
+		}
+	}
+	return nil
 }
 
 // setOutFile checks --out FILE before the command runs, so an unwritable path
@@ -249,7 +310,11 @@ func (rc *runCtx) encode(w io.Writer, v any) error {
 	bw := bufio.NewWriter(w)
 	enc := json.NewEncoder(bw)
 	enc.SetEscapeHTML(false)
-	if !rc.compact && !rc.jsonl && isTerminal(w) {
+	tw := w
+	if o, ok := w.(*outWriter); ok {
+		tw = o.w
+	}
+	if !rc.compact && !rc.jsonl && isTerminal(tw) {
 		enc.SetIndent("", "  ")
 	}
 	if rv := reflect.ValueOf(v); rc.jsonl && rv.Kind() == reflect.Slice {
@@ -378,16 +443,21 @@ func (rc *runCtx) commandHelp(name string, asJSON bool) int {
 	return rc.fail(typo(msg, "沒有 "+name+" 這個指令或說明主題", zh))
 }
 
-func (rc *runCtx) notify(m string) { fmt.Fprintln(rc.err, "line:", m) }
+func (rc *runCtx) notify(m string) { fmt.Fprintln(rc.err, "line:", rc.notePrefix+m) }
 
 // noteLimit warns on stderr when a list reached its limit, so callers know to
-// page, and records the same signal for the --out summary.
+// page, and records the same signal for the --out summary. --human shows times
+// to the minute and --fields may leave sent_at out, so for them the note names
+// the boundary itself; the default output's rows carry sent_at.
 func (rc *runCtx) noteLimit(n, limit int, next string) {
 	rc.sum.Count, rc.sum.counted = n, true
 	if n >= limit {
 		rc.sum.LimitReached = true
 		rc.sum.Next = strings.NewReplacer("<first sent_at>", orDefault(rc.sum.FirstSentAt, "<first sent_at>"),
 			"<last sent_at>", orDefault(rc.sum.LastSentAt, "<last sent_at>")).Replace(next)
+		if rc.human || rc.fields != nil {
+			next = rc.sum.Next
+		}
 		rc.notify(fmt.Sprintf("note: returned %d = limit %d, more may exist; %s", n, limit, next))
 	}
 }
@@ -427,6 +497,7 @@ func pageEnds[T any](v []T, sentAt func(T) string) (string, string) {
 // millisecond bounds the queries use.
 const maxUnixSeconds = 253402300799
 
+// parseTime reads a time as unix seconds; "" is 0, no value.
 func parseTime(s string, endOfDay bool) (int64, error) {
 	s = strings.TrimSpace(s)
 	if s == "" {

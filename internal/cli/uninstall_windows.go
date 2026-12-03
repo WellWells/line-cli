@@ -17,12 +17,6 @@ import (
 
 const userEnvironmentKey = "Environment"
 
-// uninstallResult is the output of line uninstall.
-type uninstallResult struct {
-	Removed []string      `json:"removed"`
-	Skills  []skillResult `json:"skills"`
-}
-
 // uninstallPlan is what line uninstall removes. The two programs go one by one
 // and their folders only when that leaves them empty: LINECLI_INSTALL_DIR can
 // point at a folder other programs share. The store is all line-cli's own.
@@ -74,7 +68,7 @@ func (rc *runCtx) uninstall(args []string) int {
 		if !canPrompt() {
 			return rc.fail(invalid("line uninstall deletes line-cli, its key cache and its downloads; add -y to go ahead"))
 		}
-		if !rc.confirmUninstall(p, userLang()) {
+		if !rc.confirmUninstall(p.targets, userLang()) {
 			return rc.fail(errors.New("cancelled; nothing was removed"))
 		}
 	}
@@ -125,17 +119,6 @@ func (rc *runCtx) uninstall(args []string) int {
 		fmt.Fprintln(rc.out, t)
 	}
 	return 0
-}
-
-func (rc *runCtx) confirmUninstall(p *uninstallPlan, l lang) bool {
-	fmt.Fprintln(rc.err, l.pick([2]string{
-		"This deletes line-cli, its skill for AI agents, and these files, including anything downloaded here:",
-		"這會刪除 line-cli、AI agent 的 skill，以及下列檔案，包含下載到這裡的檔案：",
-	}))
-	for _, t := range p.targets {
-		fmt.Fprintln(rc.err, "  "+t)
-	}
-	return askYesNo(rc.err, l.pick([2]string{"Continue?", "確定要刪除嗎？"}))
 }
 
 // moveProgramsOut moves linecli.exe and line.exe, both running, to a new folder

@@ -46,9 +46,10 @@ func (rc *runCtx) stats(args []string) int {
 		return rc.fail(err)
 	}
 	rc.noteResolved(chat, line.ChatSummary{ChatID: res.ChatID, Name: res.ChatName, Type: res.ChatType})
-	rc.noteStale(fr, ut, hintRead)
+	hint := rc.historyHint(hintRead)
+	rc.noteStale(fr, ut, hint)
 	if res.Total == 0 {
-		rc.noteHistory(fr, nil, st, ut, hintRead)
+		rc.noteHistory(fr, nil, st, ut, hint)
 	}
 	rc.sum.Count, rc.sum.counted = len(res.Groups), true
 	rc.sum.FirstSentAt, rc.sum.LastSentAt = res.FirstSentAt, res.LastSentAt

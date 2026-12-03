@@ -18,7 +18,18 @@ const (
 	hintRead    serverHint = iota // another command: line read gets it
 	hintOffline                   // --offline was given: without it, line-cli gets it
 	hintNone                      // line-cli tried LINE's server; its own note says why it failed
+	hintSaved                     // this login can only read its saved history
 )
+
+func (rc *runCtx) historyHint(h serverHint) serverHint {
+	if rc.savedHistory {
+		return hintSaved
+	}
+	if rc.offline && h == hintNone {
+		return hintOffline
+	}
+	return h
+}
 
 // serverAdvice is the clause after a note about what this PC does not store.
 func serverAdvice(chatID string, h serverHint) string {
@@ -49,6 +60,9 @@ func staleNote(chatID, activity, newest string, h serverHint) string {
 	if newest != "" {
 		stored = "the newest stored message is " + newest
 	}
+	if h == hintSaved {
+		return fmt.Sprintf("note: chat %s has activity up to %s (%s). Only this account's saved history is available.", chatID, activity, stored)
+	}
 	advice := serverAdvice(chatID, h)
 	if line.IsThreadChat(chatID) {
 		n := fmt.Sprintf("note: thread chat %s has activity up to %s but %s; thread replies are not stored on this PC", chatID, activity, stored)
@@ -76,8 +90,15 @@ func (rc *runCtx) noteStale(f *line.Freshness, untilTs int64, h serverHint) {
 // or that read reached the oldest stored message from an earlier start. For a
 // thread chat it adds that LINE for PC does not store thread replies.
 func historyNote(f *line.Freshness, msgs []line.Message, sinceTs, untilTs int64, h serverHint) string {
-	n := storedSpanNote(f, msgs, sinceTs, untilTs)
+	location := "on this PC"
+	if h == hintSaved {
+		location = "in this account's saved history"
+	}
+	n := storedSpanNote(f, msgs, sinceTs, untilTs, location)
 	if n != "" && line.IsThreadChat(f.ChatID) {
+		if h == hintSaved {
+			return n + ". Additional thread replies cannot be fetched for this login."
+		}
 		n += "; LINE for PC does not store thread replies"
 		if advice := serverAdvice(f.ChatID, h); advice != "" {
 			n += ": " + advice
@@ -86,7 +107,7 @@ func historyNote(f *line.Freshness, msgs []line.Message, sinceTs, untilTs int64,
 	return n
 }
 
-func storedSpanNote(f *line.Freshness, msgs []line.Message, sinceTs, untilTs int64) string {
+func storedSpanNote(f *line.Freshness, msgs []line.Message, sinceTs, untilTs int64, location string) string {
 	if f == nil {
 		return ""
 	}
@@ -94,13 +115,13 @@ func storedSpanNote(f *line.Freshness, msgs []line.Message, sinceTs, untilTs int
 		if f.StaleFor(untilTs) {
 			return "" // the stale note already says nothing is stored
 		}
-		return fmt.Sprintf("note: chat %s has no messages stored on this PC", f.ChatID)
+		return fmt.Sprintf("note: chat %s has no messages stored %s", f.ChatID, location)
 	}
 	oldest := line.TimeISO(f.OldestStored)
 	if len(msgs) == 0 {
 		n := fmt.Sprintf("note: chat %s has no stored messages in this range; its stored messages span %s to %s", f.ChatID, oldest, line.TimeISO(f.NewestStored))
 		if untilTs != 0 && untilTs*1000+999 < f.OldestStored {
-			n += "; older history is not on this PC"
+			n += "; older history is not " + location
 		}
 		return n
 	}
@@ -109,7 +130,7 @@ func storedSpanNote(f *line.Freshness, msgs []line.Message, sinceTs, untilTs int
 	}
 	for _, m := range msgs {
 		if m.ID == f.OldestID {
-			return fmt.Sprintf("note: reached the oldest message stored for chat %s (%s); older history is not on this PC", f.ChatID, oldest)
+			return fmt.Sprintf("note: reached the oldest message stored for chat %s (%s); older history is not %s", f.ChatID, oldest, location)
 		}
 	}
 	return ""
@@ -127,7 +148,12 @@ func (rc *runCtx) noteThreadsNotRead(chatID string, res line.ReadResult, h serve
 	if res.ThreadsNotRead == 0 {
 		return
 	}
-	n := fmt.Sprintf("note: the output has no replies from %d thread(s) active in this span (%d replies by LINE's count): LINE for PC does not store thread replies", res.ThreadsNotRead, res.RepliesNotRead)
+	n := fmt.Sprintf("note: the output has no replies from %d thread(s) active in this span (%d replies by LINE's count)", res.ThreadsNotRead, res.RepliesNotRead)
+	if h == hintSaved {
+		rc.notify(n + ". Only this account's saved history is available.")
+		return
+	}
+	n += ": LINE for PC does not store thread replies"
 	if advice := serverAdvice(chatID, h); advice != "" {
 		n += "; " + advice
 	}

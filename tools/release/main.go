@@ -134,6 +134,31 @@ func topVersion(changelog string) (version, error) {
 	return parseVersion(m[1])
 }
 
+var unreleasedRe = regexp.MustCompile(`(?m)^## Unreleased[ \t]*\r?\n`)
+
+// takeUnreleased finds a section headed "## Unreleased" above the newest
+// release: notes written by hand for a release too large to read as one line
+// per commit. It returns the section's body and the changelog without it, or
+// "" and the changelog as it is when there is no such section or it is empty.
+func takeUnreleased(changelog string) (body, rest string) {
+	loc := unreleasedRe.FindStringIndex(changelog)
+	if loc == nil {
+		return "", changelog
+	}
+	if top := headingRe.FindStringIndex(changelog); top != nil && top[0] < loc[0] {
+		return "", changelog
+	}
+	end := len(changelog)
+	if next := strings.Index(changelog[loc[1]:], "\n## "); next >= 0 {
+		end = loc[1] + next + 1
+	}
+	body = strings.TrimSpace(changelog[loc[1]:end])
+	if body == "" {
+		return "", changelog
+	}
+	return body + "\n", changelog[:loc[0]] + changelog[end:]
+}
+
 // insertSection puts a release's section above the newest one, keeping the
 // introduction at the top of CHANGELOG.md.
 func insertSection(changelog, section string) string {
@@ -221,7 +246,11 @@ func notes(commits []commit) string {
 }
 
 func section(v version, t time.Time, commits []commit) string {
-	return "## " + v.String() + " - " + t.In(cli.Taipei).Format("2006-01-02 15:04") + "\n\n" + notes(commits)
+	return heading(v, t) + notes(commits)
+}
+
+func heading(v version, t time.Time) string {
+	return "## " + v.String() + " - " + t.In(cli.Taipei).Format("2006-01-02 15:04") + "\n\n"
 }
 
 // needsMinor reports why a patch release would break the 1.x.y rule: y is for
@@ -353,6 +382,10 @@ func run(args []string, out io.Writer) error {
 		return fmt.Errorf("tag %s already exists", v.tag())
 	}
 	sec := section(v, t, commits)
+	if body, rest := takeUnreleased(string(changelog)); body != "" {
+		sec = heading(v, t) + body
+		changelog = []byte(rest)
+	}
 	if *dryRun {
 		fmt.Fprintf(out, "%s -> %s, %d commits. %s would get:\n\n%s\n", lastTag, v.tag(), len(commits), changelogFile, sec)
 		return nil

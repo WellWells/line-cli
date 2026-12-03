@@ -30,7 +30,7 @@ func parseMessage(r rawMessage, sender string, fromMe bool, name func(string) st
 	if sender == r.From {
 		sender = orElse(storedName(r.From, ci, ev), sender)
 	}
-	msg := Message{Type: kind, Sender: sender, SenderID: r.From, SentAt: tsToIso(r.Created), FromMe: fromMe}
+	msg := Message{Type: kind, Sender: sender, SenderID: r.From, SentAt: tsToIso(r.Created), SentMs: unixMs(r.Created), FromMe: fromMe}
 	if r.Attribute == 1 {
 		msg.Type, msg.OriginalType = "unsent", kind
 		return msg
@@ -58,7 +58,9 @@ func parseMessage(r rawMessage, sender string, fromMe bool, name func(string) st
 			msg.DurationSec = msToSec(*d)
 		}
 	case "sticker":
-		msg.Content = strPtr("[貼圖]")
+		// A message sticker's words are in STK_MESSAGE; STKTXT is only ever
+		// the placeholder [Sticker].
+		msg.Content = strPtr(orElse(metaString(meta, "STK_MESSAGE"), StickerContent))
 	case "file":
 		msg.Filename = fileNameOf(r.Info, r.Meta, text)
 		if text != "" && text != msg.Filename {
@@ -105,6 +107,9 @@ func parseMessage(r rawMessage, sender string, fromMe bool, name func(string) st
 	msg.Edited = metaBool(meta, "EDITED")
 	return msg
 }
+
+// StickerContent is the content of a sticker without words of its own.
+const StickerContent = "[貼圖]"
 
 func deref(p *int64) int64 {
 	if p == nil {
