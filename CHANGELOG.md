@@ -2,6 +2,18 @@
 
 Versions follow `v1.x.y`: x for new features or other changes, y for bug fixes only.
 
+## 1.4.1 - 2026-12-04 10:43
+
+### Fixes
+
+- With line-cli's own sign-in, a failed sign-on to LINE's push channel now returns an error instead of a connection that never receives messages.
+- Two libraries line-cli uses to decompress network data are updated for known security advisories (GO-2026-6888, GO-2026-6865).
+
+### Other
+
+- The README is shorter and written for people who let an AI agent use their LINE.
+- The skill for AI agents lists the writes to group notes, albums and polls, and says when a message will not be end-to-end encrypted.
+
 ## 1.4.0 - 2026-12-04 01:07
 
 ### Features
