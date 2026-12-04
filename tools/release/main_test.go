@@ -127,6 +127,7 @@ func TestNotesLeaveOutInternalWork(t *testing.T) {
 		{"a3", "ci(release): update workflow"},
 		{"a4", "feat(chat): a user-facing feature"},
 		{"a5", "feat(release): publish a new file"},
+		{"a6", "feat(cabi): export line_y"},
 	})
 	want := "### Features\n\n- chat: a user-facing feature\n"
 	if got != want {
@@ -141,6 +142,12 @@ func TestNeedsMinor(t *testing.T) {
 	for _, s := range []string{"feat(chat): x", "fix(cli)!: y"} {
 		if needsMinor([]commit{{"a", "fix: z"}, {"b", s}}) == "" {
 			t.Errorf("%q should need a minor release", s)
+		}
+	}
+	// Work on the private core does not move line-cli's version.
+	for _, s := range []string{"feat(cabi): x", "feat(cshared)!: y"} {
+		if c := needsMinor([]commit{{"a", "fix: z"}, {"b", s}}); c != "" {
+			t.Errorf("%q should not need a minor release, got %q", s, c)
 		}
 	}
 }

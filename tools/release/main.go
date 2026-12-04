@@ -201,8 +201,9 @@ var skipped = map[string]bool{"test": true, "style": true, "ci": true}
 
 // internalScopes are the private core, the public/private split and the release
 // tooling. They do not change what line-cli does, and CHANGELOG.md is a public
-// file, so their commits stay out of it even as feat or fix.
-var internalScopes = map[string]bool{"cshared": true, "public": true, "release": true}
+// file, so their commits stay out of it even as feat or fix, and they do not
+// make a release a minor one.
+var internalScopes = map[string]bool{"cabi": true, "cshared": true, "public": true, "release": true}
 
 // groups lists the changelog headings in order.
 var groups = []struct {
@@ -254,10 +255,11 @@ func heading(v version, t time.Time) string {
 }
 
 // needsMinor reports why a patch release would break the 1.x.y rule: y is for
-// bug fixes only, so new features and incompatible changes go into x.
+// bug fixes only, so new features and incompatible changes go into x. Internal
+// scopes do not count.
 func needsMinor(commits []commit) string {
 	for _, c := range commits {
-		if e := parseSubject(c); e.breaking || e.kind == "feat" {
+		if e := parseSubject(c); !internalScopes[e.scope] && (e.breaking || e.kind == "feat") {
 			return c.hash + " " + c.subject
 		}
 	}

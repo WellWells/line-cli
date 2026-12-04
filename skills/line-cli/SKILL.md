@@ -34,6 +34,8 @@ Data commands return JSON on stdout by default. Keep stderr separate for sync an
 
 `--fields LIST` keeps only the named JSON fields, such as `id,sent_at,sender,content`. Add `from_me,forwarded` for transfers and `sender_id` for ambiguous names. `--human` and `--text` are views for people; parse the JSON instead.
 
+A `name` or `sender` that is an id (`u` and 32 hex characters) means no profile of that person is stored; it does not mean they are not a friend. Ids are unique and stable, so keep them apart by id and call them "name unknown"; do not guess a name. With a line-cli login, `line sync --account <a>` fetches the names of people in groups.
+
 For a large export use `--limit` and `--jsonl --out` with a private temporary file. The stdout summary contains the count and, on reaching the limit, paging information. For totals, follow the paging notes until the range is covered. Add `--ids` to `read` or `unread` when you need message IDs. Date page boundaries overlap, so deduplicate by ID. Open-chat thread replies may only be available via `read`. If sync or history is incomplete, report the coverage even on an empty result. For monitoring use `line watch "<chat_id>" --timeout 60` or `--count`. Your own messages arrive too (`from_me`). Never reply to what arrives unless the user asked for that.
 
 ## Accounts

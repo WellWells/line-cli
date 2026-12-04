@@ -2,6 +2,12 @@
 
 Versions follow `v1.x.y`: x for new features or other changes, y for bug fixes only.
 
+## 1.4.2 - 2026-12-04 21:50
+
+### Fixes
+
+- With line-cli's own sign-in, people in your groups who are not your friends now show by name instead of by id in `members`, `read`, `search` and `unread`, as in LINE's apps. The next sync fetches the names an existing history lacks, once.
+
 ## 1.4.1 - 2026-12-04 10:43
 
 ### Fixes
