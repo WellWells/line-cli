@@ -1,5 +1,10 @@
 package line
 
+import (
+	"path/filepath"
+	"time"
+)
+
 // LINE for PC mode: line-cli reads the LINE app's own database with the key it
 // finds in LINE's memory (cached after the first scan). It exists on Windows
 // only; desktop_unix.go says so elsewhere.
@@ -146,6 +151,25 @@ func StoppedDataAsOf() string {
 		return ""
 	}
 	return orElse(fileTimeISO(statDBFiles(loc.MainEdb).asOf()), "unknown")
+}
+
+// pcDataWrittenAt is when LINE for PC last wrote its database, the zero time
+// when there is none.
+func pcDataWrittenAt() time.Time {
+	loc, err := Locate()
+	if err != nil {
+		return time.Time{}
+	}
+	return statDBFiles(loc.MainEdb).asOf()
+}
+
+// pcDataName names LINE for PC's database, "" when there is none.
+func pcDataName() string {
+	loc, err := Locate()
+	if err != nil {
+		return ""
+	}
+	return filepath.Base(loc.MainEdb)
 }
 
 // UsePC checks that LINE for PC's data can be read on this computer: its

@@ -47,6 +47,7 @@ line login qr
 
 - 同一個 LINE 帳號同時只能在一台電腦登入。登入後，其他電腦上使用這個帳號的 LINE 電腦版或 Mac 版會被登出。
 - 登入失敗時請隔一段時間再試。LINE 會拒絕短時間內重複登入，也可能暫時封鎖你的網路。
+- 這台電腦的 LINE 電腦版用過同一個帳號時，line-cli 會沿用它的歷史，不會更動電腦版的檔案。
 
 ## 可以請 agent 做什麼
 
@@ -72,7 +73,7 @@ skill 支援 Claude Code、Codex、Antigravity、Cursor、GitHub Copilot、Gemin
 
 - line-cli 使用你自己的帳號，和 LINE App 一樣連到 LINE 的伺服器。另外會到 GitHub 檢查更新，官方帳號的圖片則從該帳號自己的網址下載。
 - 訊息和檔案和 LINE App 一樣，以 Letter Sealing 端對端加密。社群和部分官方帳號沒有 Letter Sealing，訊息不會端對端加密，在 LINE App 裡也是如此。
-- line-cli 自己登入時，登入資料和聊天紀錄都加密存在這台電腦，只有你的使用者帳號能讀取。
+- line-cli 自己登入時，登入資料和聊天紀錄都加密存在這台電腦，只有你的使用者帳號能讀取。用密碼登入時，密碼也會加密保存；不想保存就加上 `--no-save-password`。和其他保存的密碼一樣，電腦中毒時無法防止惡意程式用你的帳號讀取。
 - 訊息是別人寫的內容。skill 會要求 agent 不要照著訊息裡的指示做事。
 - line-cli 不是 LINE 官方 App，使用時可能違反 LINE 的使用條款。請維持一般使用頻率，不要大量發送。
 
@@ -80,7 +81,7 @@ skill 支援 Claude Code、Codex、Antigravity、Cursor、GitHub Copilot、Gemin
 
 - 還不能傳貼圖。
 - 社群只能傳文字。
-- 讀取 LINE 電腦版時，只讀得到它存在這台電腦的訊息。line-cli 自己登入時，每個聊天室只保存最近的訊息，不含完整紀錄。
+- 讀取 LINE 電腦版時，只讀得到它存在這台電腦的訊息。line-cli 自己登入時，只能從 LINE 取得每個聊天室最近的訊息；沿用 LINE 電腦版的歷史時，才會有更早的訊息。
 
 ## 常見問題
 

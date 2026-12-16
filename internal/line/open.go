@@ -20,6 +20,9 @@ type DB struct {
 	// provider is where this database came from. Remote calls made for what
 	// was read here use it, so a line switch meanwhile cannot mix accounts.
 	provider Provider
+	// insteadOf is the native account this LINE for PC database was opened
+	// for (pcholds.go), "" otherwise.
+	insteadOf string
 }
 
 // IsNative reports whether this database belongs to line-cli's own login.

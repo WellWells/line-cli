@@ -19,19 +19,21 @@ type Status struct {
 	// synced, its email for a password login, and how it signed in (qr or
 	// password); signed_out when it is signed out with its history kept,
 	// ended when LINE ended its sign-in.
-	Source          string      `json:"source"`
-	Me              string      `json:"me,omitempty"`
-	Name            string      `json:"name,omitempty"`
-	Email           string      `json:"email,omitempty"`
-	Login           string      `json:"login,omitempty"`
-	SignedOut       bool        `json:"signed_out,omitempty"`
-	Ended           bool        `json:"ended,omitempty"`
-	LineRunning     bool        `json:"line_running"`
-	DBPath          string      `json:"db_path"`
-	DBSize          int64       `json:"db_size"`
-	DBModifiedAt    string      `json:"db_modified_at,omitempty"`
-	WALModifiedAt   string      `json:"wal_modified_at,omitempty"`
-	KeyCached       bool        `json:"key_cached"`
+	Source        string `json:"source"`
+	Me            string `json:"me,omitempty"`
+	Name          string `json:"name,omitempty"`
+	Email         string `json:"email,omitempty"`
+	Login         string `json:"login,omitempty"`
+	SignedOut     bool   `json:"signed_out,omitempty"`
+	Ended         bool   `json:"ended,omitempty"`
+	LineRunning   bool   `json:"line_running"`
+	DBPath        string `json:"db_path"`
+	DBSize        int64  `json:"db_size_bytes"`
+	DBModifiedAt  string `json:"db_modified_at,omitempty"`
+	WALModifiedAt string `json:"wal_modified_at,omitempty"`
+	KeyCached     bool   `json:"key_cached"`
+	// Messages counts the messages stored here, events included.
+	Messages        int         `json:"messages,omitempty"`
 	NewestMessageAt string      `json:"newest_message_at,omitempty"`
 	OldestMessageAt string      `json:"oldest_message_at,omitempty"`
 	StaleChats      *StaleChats `json:"stale_chats,omitempty"`
@@ -105,7 +107,15 @@ func (r *Reader) fillStatus(s *Status) error {
 		}
 	}
 	s.NewestMessageAt, s.OldestMessageAt, s.StaleChats = tsToIso(newest), tsToIso(oldest), stale
-	return nil
+	st, err := r.query("SELECT count(*) FROM _message")
+	if err != nil || st == nil {
+		return err
+	}
+	defer st.Close()
+	if st.Step() {
+		s.Messages = st.ColumnInt(0)
+	}
+	return stepErr(st)
 }
 
 func fileTimeISO(t time.Time) string {

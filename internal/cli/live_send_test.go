@@ -63,7 +63,9 @@ func TestLiveSendDryRun(t *testing.T) {
 			}
 			continue
 		}
-		if ok == nil {
+		// Some official accounts have no Letter Sealing; what is checked below
+		// is a sealed message.
+		if ok == nil && m["e2ee_version"] == 1.0 {
 			ok, okID = m, id
 		}
 	}
@@ -127,8 +129,9 @@ func TestLiveSendDryRun(t *testing.T) {
 		}
 	}
 
-	// Groups: --dry-run builds a Letter Sealing v2 message to the group key.
-	// Open chats and threads are refused even as a dry run.
+	// Groups: --dry-run builds a Letter Sealing v2 message to the group key,
+	// or plain text (version 0) where the group does not use it. Open chats
+	// have no Letter Sealing. Threads are refused even as a dry run.
 	names := map[string]int{}
 	for _, c := range chats {
 		names[str(c, "name")]++
@@ -151,8 +154,10 @@ func TestLiveSendDryRun(t *testing.T) {
 				continue
 			}
 			groupOK++
-			if m["chat_type"] != "group" || m["e2ee_version"] != 2.0 || m["dry_run"] != true || m["sent"] != false ||
-				fmt.Sprint(m["chunk_sizes"]) != wantShape {
+			shape, _ := m["chunk_sizes"].([]any)
+			sealed := m["e2ee_version"] == 2.0 && fmt.Sprint(shape) == wantShape
+			plain := m["e2ee_version"] == 0.0 && len(shape) == 0
+			if m["chat_type"] != "group" || !sealed && !plain || m["dry_run"] != true || m["sent"] != false {
 				t.Errorf("group dry run: chat_type=%v e2ee_version=%v chunk_sizes=%v", m["chat_type"], m["e2ee_version"], m["chunk_sizes"])
 			}
 			if !byName && name != id && names[name] == 1 {
@@ -161,7 +166,11 @@ func TestLiveSendDryRun(t *testing.T) {
 					t.Errorf("group dry run by exact name: rc=%d", rc)
 				}
 			}
-		case "open", "thread":
+		case "open":
+			if rc, m, _ := dryRun(t, "--to", id, "--message", liveProbe); rc != 0 || m["chat_type"] != "open" || m["e2ee_version"] != 0.0 || m["sent"] != false {
+				t.Errorf("open chat dry run: rc=%d error=%v e2ee_version=%v", rc, m["error"], m["e2ee_version"])
+			}
+		case "thread":
 			if refused[typ] {
 				continue
 			}

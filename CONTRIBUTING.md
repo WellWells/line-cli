@@ -8,7 +8,7 @@ Sending, reactions, unsending, downloads, group notes and albums, OpenChat sync 
 
 ## Build and test
 
-Requires Windows x64 and Go 1.27.4 or later. No C compiler is needed.
+Requires Windows x64 and Go 1.27.5 or later. No C compiler is needed.
 
 ```powershell
 git clone https://github.com/WellWells/line-cli

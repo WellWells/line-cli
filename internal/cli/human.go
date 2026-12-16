@@ -470,7 +470,8 @@ func unreadCaveats(u line.UnreadChat, l lang) []string {
 	return out
 }
 
-func (rc *runCtx) humanStatus(s *line.Status) int {
+func (rc *runCtx) humanStatus(v statusView) int {
+	s := &v.Status
 	l := userLang()
 	rc.sum.Count, rc.sum.counted = 1, true
 	row := func(label [2]string, value string) {
@@ -495,6 +496,9 @@ func (rc *runCtx) humanStatus(s *line.Status) int {
 	if s.OldestMessageAt != "" {
 		oldest = humanStamp(s.OldestMessageAt, l)
 	}
+	if s.Messages > 0 {
+		row([2]string{"Stored messages: ", "本機訊息數："}, groupDigits(s.Messages)+l.pick([2]string{"", " 則"}))
+	}
 	row([2]string{"Newest stored message: ", "本機最新訊息："}, newest)
 	row([2]string{"Oldest stored message: ", "本機最早訊息："}, oldest)
 	stale := unknown
@@ -508,15 +512,37 @@ func (rc *runCtx) humanStatus(s *line.Status) int {
 	row([2]string{"Chats missing messages: ", "可能缺訊息的聊天室："}, stale)
 	if s.DBPath != "" {
 		db := oneLine(s.DBPath)
+		var about [][2]string
+		if s.DBSize > 0 {
+			mb := fmt.Sprintf("%.1f MB", float64(s.DBSize)/(1<<20))
+			about = append(about, [2]string{mb, mb})
+		}
 		if s.DBModifiedAt != "" {
-			db += l.pick([2]string{" (last written " + humanStamp(s.DBModifiedAt, l) + ")", "（最後寫入 " + humanStamp(s.DBModifiedAt, l) + "）"})
+			about = append(about, [2]string{"last written " + humanStamp(s.DBModifiedAt, l), "最後寫入 " + humanStamp(s.DBModifiedAt, l)})
+		}
+		var en, zh []string
+		for _, a := range about {
+			en, zh = append(en, a[0]), append(zh, a[1])
+		}
+		if len(about) > 0 {
+			db += l.pick([2]string{" (" + strings.Join(en, ", ") + ")", "（" + strings.Join(zh, "，") + "）"})
 		}
 		row([2]string{"Database: ", "資料庫："}, db)
 	}
 	if s.Note != "" {
 		row([2]string{"Note: ", "附註："}, oneLine(s.Note))
 	}
+	rc.humanAccounts(v.Accounts, l)
 	return 0
+}
+
+// groupDigits writes n with thousands separators.
+func groupDigits(n int) string {
+	s := strconv.Itoa(n)
+	for i := len(s) - 3; i > 0; i -= 3 {
+		s = s[:i] + "," + s[i:]
+	}
+	return s
 }
 
 // humanStatusAccount names the account status reads and how it signed in.

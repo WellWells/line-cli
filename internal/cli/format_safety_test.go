@@ -79,6 +79,7 @@ func TestHumanStatusReportsObservedProcessAndHistory(t *testing.T) {
 		StaleChats: &line.StaleChats{Count: 2},
 	}
 	getStatus = func() (*line.Status, error) { return st, nil }
+	stubKnownAccounts(t, nil)
 	for _, tc := range []struct {
 		lang, detected, count, advice string
 	}{

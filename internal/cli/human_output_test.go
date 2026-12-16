@@ -240,8 +240,17 @@ func TestHumanSingleChatTop(t *testing.T) {
 	}
 }
 
+// stubKnownAccounts keeps line status off the real accounts.
+func stubKnownAccounts(t *testing.T, all []accountRow) {
+	t.Helper()
+	saved := knownAccounts
+	t.Cleanup(func() { knownAccounts = saved })
+	knownAccounts = func() []accountRow { return all }
+}
+
 func TestHumanStatus(t *testing.T) {
 	old := getStatus
+	stubKnownAccounts(t, nil)
 	t.Cleanup(func() { getStatus = old })
 	full := &line.Status{LineRunning: true, DBPath: `C:\fake\edb`, DBModifiedAt: "2026-11-05T09:20:00+08:00", KeyCached: true,
 		NewestMessageAt: "2026-11-05T09:19:00+08:00", OldestMessageAt: "2024-01-02T03:04:05+08:00", StaleChats: &line.StaleChats{Count: 3, ChatIDs: []string{"c1"}}}

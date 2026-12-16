@@ -32,20 +32,35 @@ func DefaultDownloadDir() string { return filepath.Join(storeDir(), "downloads")
 // writeFileAtomic writes b to a temporary file next to path and renames it into
 // place, so a concurrent reader sees either the old file or the complete new one.
 func writeFileAtomic(path string, b []byte) error {
-	f, err := os.CreateTemp(filepath.Dir(path), filepath.Base(path)+".tmp*")
+	tmp, err := writeTempBeside(path, b)
 	if err != nil {
 		return err
 	}
+	if err := os.Rename(tmp, path); err != nil {
+		os.Remove(tmp)
+		return err
+	}
+	return nil
+}
+
+// writeTempBeside writes b to a temporary file next to path and names it.
+func writeTempBeside(path string, b []byte) (string, error) {
+	f, err := os.CreateTemp(filepath.Dir(path), filepath.Base(path)+".tmp*")
+	if err != nil {
+		return "", err
+	}
 	tmp := f.Name()
 	_, err = f.Write(b)
+	if err == nil {
+		// A power cut after the rename must not leave an empty file.
+		err = f.Sync()
+	}
 	if cerr := f.Close(); err == nil {
 		err = cerr
 	}
-	if err == nil {
-		err = os.Rename(tmp, path)
-	}
 	if err != nil {
 		os.Remove(tmp)
+		return "", err
 	}
-	return err
+	return tmp, nil
 }

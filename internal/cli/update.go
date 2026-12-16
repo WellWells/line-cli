@@ -30,6 +30,7 @@ var latestRelease = line.LatestRelease
 // Main is Run plus the daily update check, for the line program itself. Run
 // stays free of it, so tests and other callers never reach the network.
 func Main(args []string, stdout, stderr io.Writer) int {
+	preferPC()
 	code, rc := run(args, stdout, stderr)
 	if code == 0 {
 		dailyUpdateNote(rc.cmd, rc.offline, stderr, time.Now())

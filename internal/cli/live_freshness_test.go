@@ -42,11 +42,11 @@ func liveStatus(t *testing.T) map[string]any {
 func TestLiveStatus(t *testing.T) {
 	liveOnly(t, "LINECLI_LIVE")
 	s := liveStatus(t)
-	if msg := hasKeys("line_running", "db_path", "db_size", "db_modified_at", "key_cached")(s); msg != "" {
+	if msg := hasKeys("line_running", "db_path", "db_size_bytes", "db_modified_at", "key_cached")(s); msg != "" {
 		t.Fatal(msg)
 	}
-	if _, ok := s["line_running"].(bool); !ok || num(s, "db_size") <= 0 {
-		t.Fatalf("line_running=%T db_size=%d", s["line_running"], num(s, "db_size"))
+	if _, ok := s["line_running"].(bool); !ok || num(s, "db_size_bytes") <= 0 {
+		t.Fatalf("line_running=%T db_size_bytes=%d", s["line_running"], num(s, "db_size_bytes"))
 	}
 	if s["key_cached"] != true {
 		t.Skip("no cached key; database fields are not reported")

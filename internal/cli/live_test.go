@@ -43,7 +43,11 @@ func liveOnly(t *testing.T, env string) {
 	t.Cleanup(line.UseFakeSquare(func([]byte) ([]byte, error) {
 		return nil, errors.New("live tests do not contact LINE's server")
 	}))
+	liveAccount(t)
 }
+
+// liveAccount picks the account as Main does; the open edition has only one.
+var liveAccount = func(*testing.T) {}
 
 func runCLI(args ...string) (int, []byte) {
 	rc, out, _ := runCLIErr(args...)
@@ -386,7 +390,7 @@ func TestLivePaging(t *testing.T) {
 		if rc != 0 || msg != "" {
 			t.Fatalf("%s: rc=%d %s", args[0], rc, msg)
 		}
-		if strings.Contains(stderr, "note:") {
+		if strings.Contains(strings.ReplaceAll(stderr, "note: LINE for PC has", ""), "note:") {
 			t.Fatalf("%s: note printed below the limit: %q", args[0], stderr)
 		}
 		return rows
@@ -577,7 +581,7 @@ func TestLivePaging(t *testing.T) {
 		}
 	}
 	rc, _, stderr := runCLIErr("chats", "zzzqqq_nomatch_123")
-	if rc != 0 || strings.Contains(stderr, "note:") {
+	if rc != 0 || strings.Contains(strings.ReplaceAll(stderr, "note: LINE for PC has", ""), "note:") {
 		t.Fatalf("empty result should not print a limit note, stderr=%q", stderr)
 	}
 }

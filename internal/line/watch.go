@@ -37,7 +37,10 @@ type watcher struct {
 	// last row's rowid to the next row, so when that message is gone, rows
 	// after the cursor may hide below it.
 	cursorID string
-	sinceMs  int64
+	// history names the file read (historyID): another one was put in its
+	// place when it changes.
+	history string
+	sinceMs int64
 	// seen holds the messages handed over, and those already there at the
 	// start: a message LINE rewrites into a new row is not new.
 	seen map[string]bool
@@ -73,12 +76,26 @@ func (r *Reader) newWatcher(opt WatchOptions, now time.Time) (*watcher, error) {
 	if err != nil {
 		return nil, err
 	}
-	w := &watcher{opt: opt, cursor: cursor, sinceMs: now.Add(-watchLookback).UnixMilli(), seen: map[string]bool{}}
+	w := &watcher{opt: opt, cursor: cursor, history: r.historyID(), sinceMs: now.Add(-watchLookback).UnixMilli(), seen: map[string]bool{}}
 	if w.cursorID, err = r.idAtRow(cursor); err != nil {
 		return nil, err
 	}
 	err = r.scan("SELECT _id FROM _message WHERE _createdTime>=?", func(st *sqlite3.Stmt) { w.seen[st.ColumnText(0)] = true }, w.sinceMs)
 	return w, err
+}
+
+// historyID names the content of line-cli's own history, which can be replaced
+// as a whole; "" for LINE for PC's database and a history never replaced.
+func (r *Reader) historyID() string {
+	st, _, err := r.db.conn.Prepare("SELECT _value FROM _linecliSync WHERE _key='historyId'")
+	if err != nil {
+		return ""
+	}
+	defer st.Close()
+	if st.Step() {
+		return st.ColumnText(0)
+	}
+	return ""
 }
 
 // idAtRow is the id of the message at rowid, or "" when there is none.
@@ -149,11 +166,12 @@ func (w *watcher) poll(r *Reader, now time.Time) (bool, error) {
 	if err != nil {
 		return true, err
 	}
-	if last < w.cursor || at != w.cursorID {
+	history := r.historyID()
+	if last < w.cursor || at != w.cursorID || history != w.history {
 		// Rows at the end went away, so new rows may have taken rowids
 		// already passed: look again at the whole window. seen keeps out
 		// what was handed over.
-		w.cursor, w.cursorID = 0, ""
+		w.cursor, w.cursorID, w.history = 0, "", history
 	}
 	if last <= w.cursor {
 		return true, nil

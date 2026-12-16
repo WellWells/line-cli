@@ -15,6 +15,18 @@ func (rc *runCtx) leaveAccount() {}
 
 func (rc *runCtx) applyAccount() error { return nil }
 
+func preferPC() {}
+
+func signInToSend(bool) {}
+
+// knownAccounts is empty: LINE for PC is the one source there is.
+var knownAccounts = func() []accountRow { return nil }
+
+// accountRow is one account of line status, which this edition does not list.
+type accountRow struct{}
+
+func (rc *runCtx) humanAccounts([]accountRow, lang) {}
+
 func (rc *runCtx) allAccounts() bool { return false }
 
 // readRows runs read on LINE for PC's data.

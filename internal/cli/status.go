@@ -5,6 +5,13 @@ import "github.com/WellWells/line-cli/internal/line"
 // getStatus is line.GetStatus; tests swap it out.
 var getStatus = line.GetStatus
 
+// statusView is what line status prints.
+type statusView struct {
+	line.Status
+	// Accounts are the accounts line-cli knows, as line accounts lists them.
+	Accounts []accountRow `json:"accounts,omitempty"`
+}
+
 func (rc *runCtx) status(args []string) int {
 	fs := newFlags("status")
 	if err := parseArgs(fs, args); err != nil {
@@ -17,10 +24,11 @@ func (rc *runCtx) status(args []string) int {
 	if err != nil {
 		return rc.fail(err)
 	}
+	v := statusView{Status: *s, Accounts: knownAccounts()}
 	if rc.human {
-		return rc.humanStatus(s)
+		return rc.humanStatus(v)
 	}
-	return rc.emit(s)
+	return rc.emit(v)
 }
 
 var stoppedDataAsOf = line.StoppedDataAsOf

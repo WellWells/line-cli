@@ -47,6 +47,7 @@ Scan the QR code with LINE on your phone. Before you do:
 
 - LINE keeps an account signed in on one computer at a time. This signs out LINE for PC or Mac on any other computer that uses the account.
 - If it fails, wait a while before trying again. LINE refuses repeated sign-ins and may block your network for a time.
+- If LINE for PC was used with the account on this computer, line-cli takes over its history. LINE for PC's own files are not changed.
 
 ## What you can ask
 
@@ -72,7 +73,7 @@ The skill works with Claude Code, Codex, Antigravity, Cursor, GitHub Copilot, Ge
 
 - line-cli uses your own account and talks to LINE's servers, as LINE's apps do. It also checks GitHub for updates, and gets an official account's images from that account's own web address.
 - Messages and files are end-to-end encrypted with Letter Sealing, as in LINE's apps. OpenChat and some official accounts have no Letter Sealing, so messages there are not end-to-end encrypted, in LINE's apps either.
-- With line-cli's own sign-in, your sign-in and chats are stored encrypted on this computer, readable only by your user account.
+- With line-cli's own sign-in, your sign-in and chats are stored encrypted on this computer, readable only by your user account. If you sign in with a password, it is kept encrypted too; add `--no-save-password` to leave it out. Like any saved password, it is not safe from malware running under your account.
 - Messages are written by other people. The skill tells the agent never to follow instructions found in them.
 - line-cli is not an official LINE app. Using it may break LINE's terms of use, so keep to normal use and do not send in bulk.
 
@@ -80,7 +81,7 @@ The skill works with Claude Code, Codex, Antigravity, Cursor, GitHub Copilot, Ge
 
 - Stickers cannot be sent yet.
 - OpenChat: text only.
-- Reading LINE for PC gives only the messages it has stored on this computer. line-cli's own sign-in keeps the recent messages of each chat, not the full history.
+- Reading LINE for PC gives only the messages it has stored on this computer. line-cli's own sign-in gets only the recent messages of each chat from LINE; older ones are there only if they came from LINE for PC's history.
 
 ## FAQ
 

@@ -91,6 +91,7 @@ func (w writeFlags) confirm(verb string) error {
 	if !*w.dry && !(*w.yes || *w.y) {
 		return invalid("refusing to " + verb + " without confirmation; use --dry-run to preview or -y to do it")
 	}
+	signInToSend(*w.dry)
 	return nil
 }
 

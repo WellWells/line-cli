@@ -2,6 +2,34 @@
 
 Versions follow `v1.x.y`: x for new features or other changes, y for bug fixes only.
 
+## 1.5.0 - 2026-12-17 02:11
+
+### Features
+
+- On Windows, use the chat history LINE for PC has on the same computer (`--no-pc-history` to skip)
+- `line sync --from-pc`: replace an account's history with the one from LINE for PC
+- `line login N`: sign in again with the saved password
+- `line login ADDRESS --no-save-password` and `line accounts forget-password N`: do not keep the password, or delete it
+- `line status`: show the number of stored messages and every account
+
+### Changes
+
+- When LINE for PC is signed in to the same account, read and send through it instead of signing it out
+- Reading no longer signs in again by itself
+- `line status`: `db_size` is now `db_size_bytes`
+
+### Security
+
+- Encrypt saved passwords in a separate file and limit access to the sign-in folder
+- On macOS, keep the key for saved sign-ins off the command line
+- Older versions cannot open saved sign-ins after this update
+- Update Go and a network library for known security advisories
+
+### Fixes
+
+- Signing in again on a known computer no longer asks for a PIN each time
+- Sync no longer blanks messages it already decrypted
+
 ## 1.4.2 - 2026-12-04 21:50
 
 ### Fixes

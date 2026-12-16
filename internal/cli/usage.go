@@ -73,7 +73,7 @@ func humanCmds() []humanCmd {
 		{name: "status", group: groupRead,
 			short: [2]string{"Check whether LINE is running and how current the local data is", "檢查 LINE 是否正在執行，以及本機資料是否最新"},
 			usage: []string{"status"},
-			long:  [2]string{"Show whether LINE is running, the active account's local database timestamps, its stored message span, and chats with missing activity.", "顯示 LINE 是否在執行、目前帳號的本機資料庫寫入時間、已保存的訊息範圍和還有訊息未同步的聊天室。"}},
+			long:  [2]string{"Show whether LINE is running, the active account's local database timestamps, how many messages are stored and their span, and chats with missing activity." + inFull(" Every account line-cli knows is listed with its sign-in state."), "顯示 LINE 是否在執行、目前帳號的本機資料庫寫入時間、已保存的訊息數與範圍，以及還有訊息未同步的聊天室。" + inFull("也會列出所有帳號的登入狀態。")}},
 		{name: "chats", group: groupRead, args: "[name|id]",
 			short: [2]string{"List chats and their chat_id", "列出聊天室與 chat_id"},
 			usage: []string{"chats [name|id] [--chat-type TYPE] [--limit N]"},

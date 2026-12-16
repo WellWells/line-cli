@@ -34,30 +34,41 @@ func (b dataBlob) bytes() []byte {
 	return append([]byte(nil), unsafe.Slice(b.pbData, b.cbData)...)
 }
 
-func dpapiProtect(plain []byte) ([]byte, error) {
-	in := newBlob(plain)
-	var out dataBlob
-	r, _, err := procCryptProtect.Call(
-		uintptr(unsafe.Pointer(&in)), 0, 0, 0, 0, 0,
-		uintptr(unsafe.Pointer(&out)))
-	if r == 0 {
-		return nil, err
-	}
-	defer kernel32Free.Call(uintptr(unsafe.Pointer(out.pbData)))
-	return out.bytes(), nil
+func dpapiProtect(plain []byte) ([]byte, error) { return dpapiProtectFor(plain, nil) }
+func dpapiUnprotect(enc []byte) ([]byte, error) { return dpapiUnprotectFor(enc, nil) }
+
+// dpapiProtectFor encrypts plain for this Windows user; with a purpose,
+// opening it takes the same one (DPAPI's optional entropy).
+func dpapiProtectFor(plain, purpose []byte) ([]byte, error) {
+	return dpapiCall(procCryptProtect, plain, purpose)
 }
 
-func dpapiUnprotect(enc []byte) ([]byte, error) {
-	in := newBlob(enc)
+func dpapiUnprotectFor(enc, purpose []byte) ([]byte, error) {
+	return dpapiCall(procCryptUnprotct, enc, purpose)
+}
+
+// cryptUIForbidden makes DPAPI fail rather than show a window.
+const cryptUIForbidden = 0x1
+
+func dpapiCall(proc *windows.LazyProc, b, purpose []byte) ([]byte, error) {
+	in, entropy := newBlob(b), newBlob(purpose)
+	var with unsafe.Pointer
+	if len(purpose) > 0 {
+		with = unsafe.Pointer(&entropy)
+	}
 	var out dataBlob
-	r, _, err := procCryptUnprotct.Call(
-		uintptr(unsafe.Pointer(&in)), 0, 0, 0, 0, 0,
+	r, _, err := proc.Call(
+		uintptr(unsafe.Pointer(&in)), 0, uintptr(with), 0, 0, cryptUIForbidden,
 		uintptr(unsafe.Pointer(&out)))
 	if r == 0 {
 		return nil, err
 	}
 	defer kernel32Free.Call(uintptr(unsafe.Pointer(out.pbData)))
-	return out.bytes(), nil
+	got := out.bytes()
+	if out.pbData != nil {
+		clear(unsafe.Slice(out.pbData, out.cbData))
+	}
+	return got, nil
 }
 
 func storedKeyPath() string { return filepath.Join(storeDir(), "key.dat") }

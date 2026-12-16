@@ -26,7 +26,7 @@ func TestStatusWithoutCachedKey(t *testing.T) {
 	if rc != 0 || json.Unmarshal(out, &s) != nil {
 		t.Fatalf("rc=%d out=%s", rc, out)
 	}
-	if s["key_cached"] != false || s["db_size"] != float64(8192) || s["db_modified_at"] == "" || s["note"] == "" {
+	if s["key_cached"] != false || s["db_size_bytes"] != float64(8192) || s["db_modified_at"] == "" || s["note"] == "" {
 		t.Errorf("status %v", s)
 	}
 	if _, ok := s["line_running"].(bool); !ok {

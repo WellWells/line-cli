@@ -25,4 +25,4 @@ These count as security issues:
 - The install script or update check can be used to run an unofficial program
 - `line uninstall` deletes files that do not belong to line-cli
 
-line-cli reads data under the Windows account that runs it. Anyone who can already run programs as that user can read the same data, so that is out of scope.
+line-cli reads data under the Windows account that runs it. Anyone who can already run programs as that user can read the same data, so that is out of scope. This includes the sign-in and password line-cli keeps encrypted: what line-cli opens without asking, such a program can open too.

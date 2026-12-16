@@ -812,6 +812,9 @@ func actionFlags(fs *flag.FlagSet, cmd string, args []string, more ...string) (t
 			err = invalid("refusing to " + cmd + " without confirmation; use --dry-run to preview or -y to do it")
 		}
 	}
+	if err == nil {
+		signInToSend(*dry)
+	}
 	return
 }
 
@@ -941,6 +944,7 @@ func (rc *runCtx) send(args []string) int {
 		if !*dry && !(*yes || *y) {
 			return rc.fail(invalid("refusing to send without confirmation; use --dry-run to preview or -y to send"))
 		}
+		signInToSend(*dry)
 		return sendFiles("", false)
 	}
 	msg, normalized, err := rc.messageText(given, *text, *file, *stdin)
@@ -950,6 +954,7 @@ func (rc *runCtx) send(args []string) int {
 	if !*dry && !(*yes || *y) {
 		return rc.fail(invalid("refusing to send without confirmation; use --dry-run to preview or -y to send"))
 	}
+	signInToSend(*dry)
 	if len(files) > 0 {
 		return sendFiles(msg, normalized)
 	}
