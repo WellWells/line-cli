@@ -117,7 +117,7 @@ func TestLiveIdentityFrom(t *testing.T) {
 		if typ := str(c, "type"); typ != "group" && typ != "open" {
 			continue
 		}
-		for _, m := range mustRows(t, "members", str(c, "chat_id"), "--limit", "5") {
+		for _, m := range mustRows(t, "members", str(c, "chat_id"), "--limit", "5", "--offline") {
 			if mc, _ := m["message_count"].(float64); mc > 0 && mc < 4000 && m["is_me"] != true {
 				cid, sender, count = str(c, "chat_id"), str(m, "id"), int(mc)
 				break
@@ -278,7 +278,7 @@ func TestLiveIdentityMembers(t *testing.T) {
 			continue
 		}
 		done[typ] = true
-		rc, out, stderr := runCLIErr("members", id, "--limit", "5000")
+		rc, out, stderr := runCLIErr("members", id, "--limit", "5000", "--offline")
 		rows, msg := rowsOf(decode(out))
 		if rc != 0 || msg != "" {
 			t.Fatalf("members (%s): rc=%d %s", typ, rc, msg)

@@ -12,6 +12,8 @@ func TestOpenBuildNotesAndAlbums(t *testing.T) {
 	useSyntheticDB(t, aroundScript)
 	for _, args := range [][]string{
 		{"notes", aroundChatX},
+		{"notes", aroundChatX, "--search", "test"},
+		{"notes", "share", "--from", aroundChatX, "--id", "1", "--to", aroundChatX, "--dry-run"},
 		{"notes", "add", "--to", aroundChatX, "--message", "hi", "--dry-run"},
 		{"albums", aroundChatX},
 		{"albums", "delete", "--to", aroundChatX, "--id", "1", "--dry-run"},

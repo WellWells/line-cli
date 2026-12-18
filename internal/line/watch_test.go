@@ -3,6 +3,7 @@ package line
 import (
 	"errors"
 	"strconv"
+	"strings"
 	"testing"
 	"time"
 )
@@ -12,18 +13,18 @@ import (
 const watchNow = int64(1700000000000)
 
 func watchRow(id, chat, from string, created int64, text string) string {
-	return "INSERT INTO _message VALUES ('" + id + "', '" + chat + "', '" + from + "', " + itoa64(created) + ", '" + text + "', 0, '', '', 1, 0)"
+	return "INSERT INTO _message (_id, _chatId, _from, _createdTime, _text, _contentType, _contentMetadata, _contentInfo, _type, _attribute) VALUES ('" + id + "', '" + chat + "', '" + from + "', " + itoa64(created) + ", '" + text + "', 0, '', '', 1, 0)"
 }
 
 func itoa64(n int64) string { return strconv.FormatInt(n, 10) }
 
 // watchFixture starts a watcher at the end of the stored messages and collects
 // what it emits.
-func watchFixture(t *testing.T, opt WatchOptions) (*Reader, *watcher, *[]SearchHit) {
+func watchFixture(t *testing.T, opt WatchOptions) (*Reader, *watcher, *[]WatchHit) {
 	t.Helper()
 	r := testReader(t)
-	var got []SearchHit
-	opt.Emit = func(h SearchHit) bool {
+	var got []WatchHit
+	opt.Emit = func(h WatchHit) bool {
 		got = append(got, h)
 		return true
 	}
@@ -95,8 +96,8 @@ func TestWatchEmitsARewrittenRowOnce(t *testing.T) {
 func TestWatchSkipsARewriteOfWhatWasThere(t *testing.T) {
 	r := testReader(t)
 	execSQL(t, r, watchRow("410", group, alice, watchNow-1000, "before the start"))
-	var got []SearchHit
-	w, err := r.newWatcher(WatchOptions{Emit: func(h SearchHit) bool { got = append(got, h); return true }}, time.UnixMilli(watchNow))
+	var got []WatchHit
+	w, err := r.newWatcher(WatchOptions{Emit: func(h WatchHit) bool { got = append(got, h); return true }}, time.UnixMilli(watchNow))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -232,7 +233,7 @@ func TestWatchNewSealedMessageGetsItsOwnWait(t *testing.T) {
 func TestWatchEmitCanEndIt(t *testing.T) {
 	r := testReader(t)
 	n := 0
-	w, err := r.newWatcher(WatchOptions{Emit: func(SearchHit) bool { n++; return false }}, time.UnixMilli(watchNow))
+	w, err := r.newWatcher(WatchOptions{Emit: func(WatchHit) bool { n++; return false }}, time.UnixMilli(watchNow))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -326,5 +327,77 @@ func TestWatchLoopPassesOnlyOnChange(t *testing.T) {
 	})
 	if err != nil || calls != 2 {
 		t.Fatalf("err %v, %d passes", err, calls)
+	}
+}
+
+func TestWatchChanges(t *testing.T) {
+	r := testReader(t, "ALTER TABLE _message ADD COLUMN _reactions TEXT", "ALTER TABLE _chat ADD COLUMN _memberHistory TEXT")
+	execSQL(t, r, watchRow("300", group, alice, watchNow-int64(25*time.Hour/time.Millisecond), "too old"))
+	execSQL(t, r, watchRow("400", group, alice, watchNow-4000, "before the start"))
+	execSQL(t, r, watchRow("401", alice, me, watchNow-3000, "mine"))
+	execSQL(t, r, watchRow("402", alice, me, watchNow-2000, "mine too"))
+	var got []string
+	emit := func(h WatchHit) bool { got = append(got, h.ID+" "+h.Change); return true }
+	w, err := r.newWatcher(WatchOptions{Changes: true, Emit: emit}, time.UnixMilli(watchNow))
+	if err != nil {
+		t.Fatal(err)
+	}
+	plain, err := r.newWatcher(WatchOptions{Emit: func(h WatchHit) bool { t.Errorf("without Changes: %s %s", h.ID, h.Change); return true }}, time.UnixMilli(watchNow))
+	if err != nil {
+		t.Fatal(err)
+	}
+	edit := func(sql string) {
+		execSQL(t, r, sql)
+		r.history = nil // each pass of a real watch has its own reader
+	}
+	step := func(want ...string) {
+		t.Helper()
+		got = nil
+		poll(t, w, r)
+		if strings.Join(got, ",") != strings.Join(want, ",") {
+			t.Errorf("got %q, want %q", got, want)
+		}
+	}
+	step()
+	react := `UPDATE _message SET _reactions='{"` + alice + `":{"fromUserMid":"` + alice + `","atMillis":1,"reactionType":{"predefinedReactionType":3}}}' WHERE _id=`
+	edit(react + "'400'")
+	edit(react + "'300'")
+	step("400 reacted")
+	edit(`UPDATE _chat SET _memberHistory='{"` + alice + `":[{"type":55,"createdTime":1,"param3":"402"}]}' WHERE _id='` + alice + "'")
+	step("402 read") // 401 was read by the same receipt
+	edit(`UPDATE _message SET _text='changed', _contentMetadata='{"EDITED":"true"}' WHERE _id='400'`)
+	step("400 edited")
+	edit("UPDATE _message SET _attribute=1 WHERE _id='400'")
+	step("400 unsent")
+	poll(t, plain, r)
+	edit(watchRow("500", group, alice, watchNow+1, "new"))
+	step("500 ")
+	step()
+}
+
+func TestWatchChangesCanEndIt(t *testing.T) {
+	r := testReader(t)
+	execSQL(t, r, watchRow("400", group, alice, watchNow-4000, "x"))
+	w, err := r.newWatcher(WatchOptions{Changes: true, Emit: func(WatchHit) bool { return false }}, time.UnixMilli(watchNow))
+	if err != nil {
+		t.Fatal(err)
+	}
+	execSQL(t, r, "UPDATE _message SET _attribute=1 WHERE _id='400'")
+	if more, err := w.poll(r, time.UnixMilli(watchNow)); err != nil || more {
+		t.Errorf("more %v, err %v", more, err)
+	}
+}
+
+// A reactor's new name is not a new reaction.
+func TestWatchStateIgnoresReactorNames(t *testing.T) {
+	msg := func(name, typ string) Message {
+		return Message{Reactions: &Reactions{Total: 1, ByType: map[string]int64{typ: 1}, By: []Reactor{{ID: "u1", Name: name, Type: typ}}}}
+	}
+	old := stateOf(msg("Alice", "love"))
+	if got := stateOf(msg("Ali", "love")).changesFrom(old); len(got) != 0 {
+		t.Errorf("renamed reactor: %v", got)
+	}
+	if got := stateOf(msg("Alice", "laugh")).changesFrom(old); strings.Join(got, ",") != "reacted" {
+		t.Errorf("changed reaction: %v", got)
 	}
 }

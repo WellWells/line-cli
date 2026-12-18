@@ -178,7 +178,9 @@ var (
 )
 
 // errFetchFirst stops a read to fetch a native login's open chat first.
-var errFetchFirst = errors.New("fetch the open chat first")
+type errFetchFirst string
+
+func (errFetchFirst) Error() string { return "fetch the open chat first" }
 
 // rerunnable lists commands without side effects, which withReader may run
 // again when LINE checkpointed the database while they read it. Any command
@@ -200,7 +202,19 @@ func (rc *runCtx) withReader(fn func(*line.Reader) error) error {
 		} else if attempt == 0 {
 			rc.noteLineStopped()
 		}
-		err = fn(line.NewReader(db))
+		reader := line.NewReader(db)
+		err = fn(reader)
+		if chat, ok := err.(errFetchFirst); ok {
+			p := reader.Provider()
+			db.Close()
+			if e := fetchOpenChat(p, string(chat), rc.notify); e != nil {
+				rc.notify("could not read this open chat from LINE (" + e.Error() + "); showing what was read before")
+			}
+			rc.caughtUp = true
+			err = rc.withReader(fn)
+			rc.caughtUp = false
+			return err
+		}
 		changed := rerunnable[rc.cmd] && db.Changed()
 		db.Close()
 		if changed && attempt == 0 {
@@ -258,6 +272,7 @@ func (rc *runCtx) chats(args []string) int {
 	fs := newFlags("chats")
 	typ := fs.String("chat-type", "", "")
 	fs.StringVar(typ, "type", "", "") // old name, kept as an alias
+	folder := fs.String("folder", "", "")
 	limit := fs.Int("limit", 0, "")
 	if err := parseArgs(fs, args); err != nil {
 		return rc.fail(err)
@@ -269,7 +284,7 @@ func (rc *runCtx) chats(args []string) int {
 		return rc.fail(err)
 	}
 	res, err := readRows(rc, func(r *line.Reader) ([]line.ChatSummary, error) {
-		return r.ListChats(line.ChatsOptions{Query: positional(fs), ChatType: *typ, Limit: *limit})
+		return r.ListChats(line.ChatsOptions{Query: positional(fs), ChatType: *typ, Folder: *folder, Limit: *limit})
 	}, func(c *line.ChatSummary, a string) { c.Account = a })
 	if err != nil {
 		return rc.fail(err)
@@ -355,7 +370,8 @@ func (rc *runCtx) watch(args []string) int {
 	count := fs.Int("count", 0, "")
 	timeout := fs.Int("timeout", 0, "")
 	official := fs.Bool("include-official", false, "")
-	if err := parseArgs(fs, args, "include-official"); err != nil {
+	changes := fs.Bool("changes", false, "")
+	if err := parseArgs(fs, args, "include-official", "changes"); err != nil {
 		return rc.fail(err)
 	}
 	switch {
@@ -380,19 +396,23 @@ func (rc *runCtx) watch(args []string) int {
 	code, seen := 0, 0
 	var follow func() error
 	var source line.Provider
+	var watchOpen string
 	err := rc.withReader(func(r *line.Reader) error {
 		source = r.Provider()
-		opt := line.WatchOptions{IncludeOfficial: *official, Interval: time.Duration(*interval) * time.Second, Stop: ctx.Done()}
+		opt := line.WatchOptions{IncludeOfficial: *official, Changes: *changes, Interval: time.Duration(*interval) * time.Second, Stop: ctx.Done()}
 		if chat != "" {
 			c, err := r.ResolveChatInfo(chat, false)
 			if err != nil {
 				return err
 			}
 			opt.ChatID = c.ChatID
+			if c.Type == "open" {
+				watchOpen = c.ChatID
+			}
 		}
-		opt.Emit = func(h line.SearchHit) bool {
+		opt.Emit = func(h line.WatchHit) bool {
 			seen++
-			code = rc.emitSearch([]line.SearchHit{h})
+			code = rc.emitWatch(h)
 			// Output that cannot be written ends the watch.
 			return code == 0 && rc.outFailed() == nil && (*count == 0 || seen < *count)
 		}
@@ -404,7 +424,7 @@ func (rc *runCtx) watch(args []string) int {
 		return rc.fail(err)
 	}
 	if rc.savedHistory {
-		go followLINE(ctx, source, rc.notify)
+		go followLINE(ctx, source, rc.notify, watchOpen)
 		rc.notify("note: watching for new messages from LINE; press Ctrl+C to stop")
 	} else {
 		rc.notify("note: watching for new messages; press Ctrl+C to stop")
@@ -460,8 +480,7 @@ func (rc *runCtx) read(args []string) int {
 	var fr *line.Freshness
 	// A native login's open chat is read from LINE when it is opened, as LINE
 	// for PC does; the history is closed meanwhile, since the fetch writes it.
-	var fetchFrom line.Provider
-	fetched := false
+	var readFrom *line.Reader
 	readChat := func(r *line.Reader) (e error) {
 		if chat == "" {
 			// --around without a chat: everything below works on the message's chat.
@@ -472,9 +491,8 @@ func (rc *runCtx) read(args []string) int {
 		if resolved, e = r.ResolveChatInfo(chat, false); e != nil {
 			return
 		}
-		if !fetched && *around == "" && !rc.offline && rc.savedHistory && resolved.Type == "open" {
-			fetchFrom = r.Provider()
-			return errFetchFirst
+		if !rc.caughtUp && *around == "" && !rc.offline && rc.savedHistory && resolved.Type == "open" {
+			return errFetchFirst(resolved.ChatID)
 		}
 		opt.ChatArg = resolved.ChatID
 		if *around != "" {
@@ -483,6 +501,7 @@ func (rc *runCtx) read(args []string) int {
 			r.UseServer(line.OnlineOptions{Enabled: !*offline, MaxThreads: *maxThreads, Notify: rc.notify, Session: sess})
 			res, e = r.ReadChat(resolved, opt)
 			rep = r.OnlineReport()
+			readFrom = r
 		}
 		if e != nil {
 			return
@@ -491,15 +510,13 @@ func (rc *runCtx) read(args []string) int {
 		return
 	}
 	err = rc.withReader(readChat)
-	if errors.Is(err, errFetchFirst) {
-		if e := fetchOpenChat(fetchFrom, resolved.ChatID, rc.notify); e != nil {
-			rc.notify("could not read this open chat from LINE (" + e.Error() + "); showing what was read before")
-		}
-		fetched, rc.caughtUp = true, true
-		err = rc.withReader(readChat)
-	}
 	if err != nil {
 		return rc.fail(err)
+	}
+	if readFrom != nil && rc.savedHistory && !rc.offline {
+		if e := readFrom.SaveThreadReplies(); e != nil {
+			rc.notify("could not save thread replies: " + e.Error())
+		}
 	}
 	rc.noteResolved(chat, resolved)
 	rc.humanChat = resolved
@@ -531,8 +548,10 @@ func (rc *runCtx) read(args []string) int {
 
 func (rc *runCtx) search(args []string) int {
 	fs := newFlags("search")
+	fs.BoolVar(&rc.offline, "offline", false, "")
 	chat := fs.String("chat", "", "")
 	from := fs.String("from", "", "")
+	mention := fs.String("mention", "", "")
 	typ := fs.String("type", "", "")
 	ctype := fs.String("chat-type", "", "")
 	since := fs.String("since", "", "")
@@ -543,7 +562,7 @@ func (rc *runCtx) search(args []string) int {
 		return rc.fail(err)
 	}
 	text := positional(fs)
-	if text == "" && *typ == "" && *from == "" && *chat == "" && *ctype == "" && *since == "" && *until == "" {
+	if text == "" && *typ == "" && *from == "" && *mention == "" && *chat == "" && *ctype == "" && *since == "" && *until == "" {
 		return rc.fail(invalid("search requires text or at least one filter"))
 	}
 	if *ctype != "" && !line.IsChatTypeFilter(*ctype) {
@@ -566,9 +585,22 @@ func (rc *runCtx) search(args []string) int {
 		rc.notify("note: --type link is the older name of --type post (album and note posts); for messages with a URL or link preview use --type url")
 	}
 	var fr *line.Freshness
+	stale := false
 	res, err := readRows(rc, func(r *line.Reader) ([]line.SearchHit, error) {
+		if rc.savedHistory && *chat == "" && (*ctype == "" || *ctype == "open") && !stale {
+			stale, _ = r.HasStaleOpenChats()
+		}
+		if rc.savedHistory && !rc.offline && *chat != "" && !rc.caughtUp {
+			c, e := r.ResolveChatInfo(*chat, false)
+			if e != nil {
+				return nil, e
+			}
+			if c.Type == "open" {
+				return nil, errFetchFirst(c.ChatID)
+			}
+		}
 		hits, e := r.Search(line.SearchOptions{
-			Query: text, ChatID: *chat, From: *from, ContentType: *typ,
+			Query: text, ChatID: *chat, From: *from, Mention: *mention, ContentType: *typ,
 			ChatType: *ctype, SinceTs: st, UntilTs: ut, Limit: *limit, Order: *order,
 		})
 		if e == nil && *chat != "" && !rc.allAccounts() {
@@ -581,6 +613,9 @@ func (rc *runCtx) search(args []string) int {
 	}
 	if rc.allAccounts() {
 		res = mergeByTime(res, func(h line.SearchHit) int64 { return h.SentMs }, *order == "asc", line.EffectiveLimit(*limit, line.DefaultSearchLimit))
+	}
+	if stale {
+		rc.notify("note: some open chats have newer activity than the saved messages; use line search --chat <open chat> without --offline to include one")
 	}
 	rc.noteStale(fr, ut, rc.historyHint(hintRead))
 	next := "older: rerun with --until <last sent_at>"
@@ -858,6 +893,7 @@ func (rc *runCtx) unsend(args []string) int {
 
 func (rc *runCtx) send(args []string) int {
 	fs := newFlags("send")
+	sticker := fs.String("sticker", "", "")
 	to := fs.String("to", "", "")
 	text := fs.String("message", "", "")
 	file := fs.String("message-file", "", "")
@@ -893,8 +929,16 @@ func (rc *runCtx) send(args []string) int {
 			sources++
 		}
 	}
-	if sources == 0 && len(files) == 0 {
-		return rc.fail(invalid("send requires --message, --message-file, --stdin or --file"))
+	if given["sticker"] {
+		if err := onlyFlags(fs, "send --sticker", "to", "sticker", "reply-to", "dry-run", "yes", "y", "allow-duplicate"); err != nil {
+			return rc.fail(err)
+		}
+		if err := line.CheckSticker(*sticker); err != nil {
+			return rc.fail(err)
+		}
+		rc.offline = *dry
+	} else if sources == 0 && len(files) == 0 {
+		return rc.fail(invalid("send requires --message, --message-file, --stdin or --file (or --sticker alone)"))
 	}
 	if sources > 1 {
 		return rc.fail(invalid("give only one of --message, --message-file and --stdin"))
@@ -947,9 +991,14 @@ func (rc *runCtx) send(args []string) int {
 		signInToSend(*dry)
 		return sendFiles("", false)
 	}
-	msg, normalized, err := rc.messageText(given, *text, *file, *stdin)
-	if err != nil {
-		return rc.fail(err)
+	var msg string
+	var normalized bool
+	if !given["sticker"] {
+		var err error
+		msg, normalized, err = rc.messageText(given, *text, *file, *stdin)
+		if err != nil {
+			return rc.fail(err)
+		}
 	}
 	if !*dry && !(*yes || *y) {
 		return rc.fail(invalid("refusing to send without confirmation; use --dry-run to preview or -y to send"))
@@ -959,7 +1008,11 @@ func (rc *runCtx) send(args []string) int {
 		return sendFiles(msg, normalized)
 	}
 	var plan *line.SendPlan
-	err = rc.withReader(func(r *line.Reader) (e error) {
+	err := rc.withReader(func(r *line.Reader) (e error) {
+		if given["sticker"] {
+			plan, e = r.SendSticker(line.SendOptions{To: *to, ReplyTo: *replyTo, DryRun: *dry, AllowDuplicate: *allowDup, Notify: rc.notify}, *sticker)
+			return
+		}
 		plan, e = r.Send(line.SendOptions{
 			To: *to, Text: msg, DryRun: *dry, AllowDuplicate: *allowDup, ReplyTo: *replyTo,
 			Mentions: mentions, MentionAll: *mentionAll, Normalized: normalized, Notify: rc.notify,

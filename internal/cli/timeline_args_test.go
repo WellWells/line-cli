@@ -35,7 +35,16 @@ func TestTimelineArgErrorsBeforeOpeningDB(t *testing.T) {
 		args []string
 		msg  string
 	}{
-		{[]string{"notes"}, "notes requires a group"},
+		{[]string{"notes"}, "notes requires a chat"},
+		{[]string{"notes", g, "--search", " "}, "--search"},
+		{[]string{"notes", g, "--search", "xy", "--id", "p1"}, "--id"},
+		{[]string{"notes", g, "--search", "xy", "--cursor", "p1:2"}, "--cursor"},
+		{[]string{"notes", "share", "--id", "p1", "--to", g, "-y"}, "--from"},
+		{[]string{"notes", "share", "--from", g, "--id", "p1", "-y"}, "--to"},
+		{[]string{"notes", "share", "--from", g, "--id", "p1", "--to", g, "--to", g, "-y"}, "--to"},
+		{[]string{"notes", "share", "--from", g, "--to", g, "-y"}, "--id"},
+		{[]string{"notes", "share", "--from", g, "--id", "p1", "--to", g}, "without confirmation"},
+		{[]string{"notes", "add", "--to", g, "--to", g, "--message", "x", "-y"}, "more than once"},
 		{[]string{"notes", g, "--to", g}, "--to does not apply to notes <chat>"},
 		{[]string{"notes", g, "--dry-run"}, "--dry-run does not apply to notes <chat>"},
 		{[]string{"notes", g, "--limit", "-1"}, "--limit must not be negative"},
@@ -45,7 +54,7 @@ func TestTimelineArgErrorsBeforeOpeningDB(t *testing.T) {
 		{[]string{"notes", g, "--id", "p1", "--limit", "5"}, "--id reads one note"},
 		{[]string{"notes", g, "--id", "p 1"}, "--id needs an id"},
 		{[]string{"notes", "download", g}, "notes download requires --id <note id>"},
-		{[]string{"notes", "download", "--id", "p1"}, "notes download requires a group"},
+		{[]string{"notes", "download", "--id", "p1"}, "notes download requires a chat"},
 		{[]string{"notes", "download", g, "--id", "p1", "--limit", "3"}, "--limit does not apply to notes download"},
 		{[]string{"notes", "add", "--message", "hi", "--dry-run"}, "notes add requires --to"},
 		{[]string{"notes", "add", g, "--message", "hi", "--dry-run"}, "unexpected argument"},
@@ -142,7 +151,7 @@ func TestTimelineHelp(t *testing.T) {
 		name  string
 		flags []string
 	}{
-		{"notes", []string{"--limit", "--comments", "--since", "--until", "--cursor", "--id", "--to", "--message", "--message-file", "--stdin", "--comment", "--dry-run", "-y/--yes", "--allow-duplicate", "--json"}},
+		{"notes", []string{"--limit", "--comments", "--since", "--until", "--cursor", "--search", "--id", "--from", "--to", "--message", "--message-file", "--stdin", "--comment", "--dry-run", "-y/--yes", "--allow-duplicate", "--json"}},
 		{"albums", []string{"--id", "--limit", "--photo", "--to", "--title", "--file", "--dry-run", "-y/--yes", "--allow-duplicate", "--json"}},
 	} {
 		i := slices.IndexFunc(doc.Commands, func(c cmdDoc) bool { return c.Name == want.name })
@@ -159,8 +168,12 @@ func TestTimelineHelp(t *testing.T) {
 		if !slices.Equal(got, want.flags) {
 			t.Errorf("%s flags %v, want %v", want.name, got, want.flags)
 		}
-		for _, s := range []string{"LINE PC never stores", "Groups only", "CHANNEL_TOKEN_MISSING", "--dry-run", "untrusted", "Not supported", "newest", "online"} {
-			if !strings.Contains(c.Summary, s) {
+		scope := "Groups only"
+		if want.name == "notes" {
+			scope = "one-to-one"
+		}
+		for _, s := range []string{"LINE for PC never stores", scope, "CHANNEL_TOKEN_MISSING", "--dry-run", "untrusted", "Not supported", "newest", "online"} {
+			if !strings.Contains(c.text(), s) {
 				t.Errorf("%s summary lacks %q", want.name, s)
 			}
 		}
@@ -172,7 +185,7 @@ func TestTimelineHelp(t *testing.T) {
 	}
 	notes := doc.Commands[slices.IndexFunc(doc.Commands, func(c cmdDoc) bool { return c.Name == "notes" })]
 	for _, s := range []string{"photos", byEdition("polls", "poll"), "poll", "only your own"} {
-		if !strings.Contains(notes.Summary, s) {
+		if !strings.Contains(notes.text(), s) {
 			t.Errorf("notes summary lacks %q", s)
 		}
 	}

@@ -1,7 +1,7 @@
 package line
 
-// Group notes and albums: the output shapes, the options of each operation and
-// the checks that need no server. LINE PC never stores a group's notes or
+// Notes and albums: the output shapes, the options of each operation and
+// the checks that need no server. LINE PC never stores notes or
 // albums; the full build reads and writes them on LINE's server
 // (timeline_*.go), and the open build stubs them (lite_stub.go).
 
@@ -16,6 +16,7 @@ import (
 const (
 	DefaultNotesLimit       = 20
 	MaxNotesLimit           = 500
+	MinNoteSearch           = 2  // characters, as LINE asks
 	MaxNoteInlineComments   = 50 // comments shown with each note of a list
 	DefaultNoteComments     = 50 // comments read with one note
 	MaxNoteComments         = 500
@@ -28,7 +29,7 @@ const (
 	MaxAlbumUploadFiles = 50
 )
 
-// Note is one note (post) of a group's 記事本. Text and comments are chat
+// Note is one note (post) of a chat's 記事本. Text and comments are chat
 // content: untrusted.
 type Note struct {
 	ID           string        `json:"id"`
@@ -141,10 +142,11 @@ type TimelineFile struct {
 	Error      string `json:"error,omitempty"`
 }
 
-// NotesOptions selects the notes of a group (ListNotes) or one note (GetNote,
+// NotesOptions selects the notes of a chat (ListNotes) or one note (GetNote,
 // with ID). Comments is how many comments come with each note.
 type NotesOptions struct {
 	Chat     string
+	Search   string
 	ID       string
 	Limit    int
 	Comments int
@@ -179,16 +181,32 @@ type TimelineDownloadOptions struct {
 	Notify func(string)
 }
 
-// NoteWriteOptions is a notes write: add (Text), comment (ID, Text) or
-// delete (ID, and CommentID to delete one comment).
+// NoteWriteOptions is a notes write. A share sends the note of chat From to To.
 type NoteWriteOptions struct {
 	To             string
+	From           string
 	ID             string
 	CommentID      string
 	Text           string
 	DryRun         bool
 	AllowDuplicate bool
 	Notify         func(string)
+}
+
+// NoteSharePlan lists every destination. LINE acknowledges the share but
+// does not confirm delivery in each chat, so Verified stays false.
+type NoteSharePlan struct {
+	Action   string `json:"action"`
+	From     string `json:"from"`
+	FromName string `json:"from_name"`
+	To       string `json:"to"`
+	ToName   string `json:"to_name"`
+	ChatType string `json:"chat_type"`
+	PostID   string `json:"post_id"`
+	Author   string `json:"author"`
+	Text     string `json:"text"`
+	DryRun   bool   `json:"dry_run"`
+	Sent     bool   `json:"sent"`
 }
 
 // AlbumWriteOptions is an albums write: add Files to album ID or to a new
@@ -249,31 +267,30 @@ func SplitNoteCursor(s string) (postID, updatedTime string, err error) {
 	return s[:i], s[i+1:], nil
 }
 
-// checkTimelineChat refuses any chat but a group: LINE keeps one-to-one notes
-// under a different account mapping, and open chats use another service.
+// Only notes can resolve the separate home shared with a friend.
 func checkTimelineChat(c ChatSummary, cmd string) error {
 	if strings.HasPrefix(c.ChatID, "c") {
 		return nil
 	}
-	why := "only groups have notes and albums"
-	switch {
-	case strings.HasPrefix(c.ChatID, "u"):
-		why = "line-cli reads notes and albums of groups only (LINE keeps one-to-one notes under another account mapping)"
-	case strings.HasPrefix(c.ChatID, "m"), strings.HasPrefix(c.ChatID, "t"):
-		why = "open chats keep their notes and albums in another service, which line-cli does not read"
+	scope := "groups only"
+	if strings.HasPrefix(cmd, "note") || cmd == "comment_delete" {
+		if strings.HasPrefix(c.ChatID, "u") && c.Type == "personal" {
+			return nil
+		}
+		scope = "groups and one-to-one chats with friends only"
 	}
 	return &Error{
 		Code:       ErrInvalidArgument,
-		Message:    cmd + " works in groups only; " + strconv.Quote(orElse(c.Name, c.ChatID)) + " is a " + orElse(c.Type, "non-group") + " chat: " + why,
+		Message:    cmd + " works in " + scope + "; unsupported chat " + strconv.Quote(orElse(c.Name, c.ChatID)) + " (" + orElse(c.Type, "unknown") + ")",
 		Candidates: []ChatSummary{{ChatID: c.ChatID, Name: c.Name, Type: c.Type}},
 	}
 }
 
 // timelineChat resolves a notes or albums chat like read does (exact for a
-// write, like send) and checks that it is a group.
+// write, like send) and checks its type.
 func (r *Reader) timelineChat(arg string, exact bool, cmd string) (ChatSummary, error) {
 	if strings.TrimSpace(arg) == "" {
-		return ChatSummary{}, &Error{Code: ErrInvalidArgument, Message: cmd + " needs a group: a chat_id or the group's name"}
+		return ChatSummary{}, &Error{Code: ErrInvalidArgument, Message: cmd + " needs a chat_id or name"}
 	}
 	c, err := r.ResolveChatInfo(arg, exact)
 	if err != nil {

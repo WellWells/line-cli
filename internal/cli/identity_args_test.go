@@ -65,7 +65,7 @@ func TestHelpIdentity(t *testing.T) {
 			}
 		}
 	}
-	if !strings.Contains(doc["contacts"].Usage, "--include-members") || !strings.Contains(doc["read"].Summary, "note: resolved") {
+	if !strings.Contains(doc["contacts"].Usage, "--include-members") || !strings.Contains(doc["read"].text(), "note: resolved") {
 		t.Error("contacts --include-members or the read resolve note is undocumented")
 	}
 }

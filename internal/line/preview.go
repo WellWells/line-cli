@@ -5,6 +5,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 )
@@ -354,6 +355,16 @@ func sniffExt(b []byte) string {
 		return ".gif"
 	case len(b) >= 12 && string(b[:4]) == "RIFF" && string(b[8:12]) == "WEBP":
 		return ".webp"
+	case len(b) >= 12 && string(b[4:8]) == "ftyp" && string(b[8:11]) == "M4A":
+		return ".m4a"
+	case len(b) >= 12 && string(b[4:8]) == "ftyp" && string(b[8:12]) == "qt  ":
+		return ".mov"
+	case len(b) >= 12 && string(b[4:8]) == "ftyp" && slices.Contains([]string{"heic", "heix", "heim", "heis", "hevc", "hevx", "mif1", "msf1"}, string(b[8:12])):
+		return ".heic"
+	case len(b) >= 12 && string(b[4:8]) == "ftyp" && (string(b[8:12]) == "avif" || string(b[8:12]) == "avis"):
+		return ".avif"
+	case len(b) >= 12 && string(b[4:8]) == "ftyp":
+		return ".mp4"
 	default:
 		return ".bin"
 	}

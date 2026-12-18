@@ -44,7 +44,7 @@ func (r *Reader) scan(sql string, fn func(st *sqlite3.Stmt), params ...any) erro
 	return stepErr(st)
 }
 
-func sortedKeys(m map[string]bool) []string {
+func sortedKeys[V any](m map[string]V) []string {
 	out := make([]string, 0, len(m))
 	for k := range m {
 		out = append(out, k)

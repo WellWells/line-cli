@@ -261,6 +261,19 @@ func (rc *runCtx) emitSearch(v []line.SearchHit) int {
 	return 0
 }
 
+// emitWatch prints one message of watch, which always has its sender_id
+// (startWatch); with --text, how it changed is a last column.
+func (rc *runCtx) emitWatch(h line.WatchHit) int {
+	switch {
+	case !rc.text:
+		return emitList(rc, []line.WatchHit{h})
+	case h.Change != "":
+		fmt.Fprintln(rc.out, cols(h.ChatID)+"\t"+msgLine(h.Message)+"\t"+h.Change)
+		return 0
+	}
+	return rc.emitSearch([]line.SearchHit{h.SearchHit})
+}
+
 func (rc *runCtx) emitFiles(v []line.FileHit) int {
 	if !rc.text {
 		refs := make([]senderRef, len(v))
@@ -371,6 +384,9 @@ func (rc *runCtx) emitSend(p *line.SendPlan) int {
 		status = "SENT (not yet confirmed in DB)"
 	}
 	rc.textf("%s\nto:   %s (%s)\nfrom: %s\ntext: %s\n", status, p.ToName, p.To, p.From, p.Text)
+	if p.StickerID != "" {
+		rc.textf("sticker: %s/%s %s\n", p.PackageID, p.StickerID, p.Package)
+	}
 	if r := p.ReplyTo; r != nil {
 		rc.textf("reply to: %s, %s, %s %s: %s\n", r.ID, r.SentAt, r.Sender, r.Type, r.Content)
 	}

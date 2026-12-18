@@ -1,7 +1,9 @@
 package line
 
 import (
+	"cmp"
 	"encoding/json"
+	"slices"
 	"strconv"
 	"strings"
 	"unicode/utf16"
@@ -15,6 +17,10 @@ type rawMessage struct {
 	Created, ContentType, Type, Attribute, RelationType     int64
 	HasChunks                                               bool
 }
+
+// sealable are the content types whose content Letter Sealing holds back when
+// it cannot be opened: text, media, files and locations.
+var sealable = map[int64]bool{0: true, 1: true, 2: true, 3: true, 14: true, 15: true}
 
 // parseMessage builds the output for one row. sender is the display name (the
 // raw mid when no name table has it); name returns a known display name for a
@@ -61,6 +67,9 @@ func parseMessage(r rawMessage, sender string, fromMe bool, name func(string) st
 		// A message sticker's words are in STK_MESSAGE; STKTXT is only ever
 		// the placeholder [Sticker].
 		msg.Content = strPtr(orElse(metaString(meta, "STK_MESSAGE"), StickerContent))
+		if s := (Sticker{ID: metaString(meta, "STKID"), PackageID: metaString(meta, "STKPKGID")}); s.ID != "" {
+			msg.Sticker = &s
+		}
 	case "file":
 		msg.Filename = fileNameOf(r.Info, r.Meta, text)
 		if text != "" && text != msg.Filename {
@@ -72,13 +81,16 @@ func parseMessage(r rawMessage, sender string, fromMe bool, name func(string) st
 		msg.Title = metaString(meta, "officialName", "albumName", "serviceName", "title")
 		msg.Description = metaString(meta, "text", "desc")
 	case "template", "flex":
-		if s := orElse(metaString(meta, "ALT_TEXT"), text); s != "" {
-			msg.Content = strPtr(s)
+		alt := orElse(metaString(meta, "ALT_TEXT"), text)
+		if alt != "" {
+			msg.Content = strPtr(alt)
 		}
+		msg.Card = parseCard(meta, alt)
 	case "contact":
 		if s := orElse(metaString(meta, "displayName"), text); s != "" {
 			msg.Content = strPtr(s)
 		}
+		msg.ContactID = metaString(meta, "mid")
 	case "call":
 		msg.Call = parseCall(meta)
 		if text != "" {
@@ -94,6 +106,11 @@ func parseMessage(r rawMessage, sender string, fromMe bool, name func(string) st
 			msg.Content = strPtr(text)
 		}
 	}
+	// LINE keeps the chunks of media it opened, with the key they held; media
+	// without it was never opened.
+	if r.HasChunks && r.ContentType != 0 && sealable[r.ContentType] && metaString(ci, "keyMaterial") == "" && msg.Location == nil && text == "" {
+		msg.Undecryptable = true
+	}
 	if r.RelatedID != "" {
 		switch r.RelationType {
 		case 3:
@@ -103,7 +120,7 @@ func parseMessage(r rawMessage, sender string, fromMe bool, name func(string) st
 		}
 	}
 	msg.Mentions, msg.MentionsAll = parseMentions(meta, text, name)
-	msg.Reactions = parseReactions(r.ReactionStatus, r.Reactions)
+	msg.Reactions = parseReactions(r.ReactionStatus, r.Reactions, name)
 	msg.Edited = metaBool(meta, "EDITED")
 	return msg
 }
@@ -303,58 +320,69 @@ func reactionName(code int64) string {
 }
 
 // parseReactions counts reactions. Open chats keep totals in
-// _reactionStatus.countByType; other chats list each reaction in
-// _reactionStatus.reactionList (type 1 predefined, 2 paid) or in _reactions.
-func parseReactions(status, legacy string) *Reactions {
-	by := map[string]int64{}
-	var total int64
+// _reactionStatus.countByType; other chats list each reaction, with who
+// reacted, in _reactionStatus.reactionList (type 1 predefined, 2 paid) or in
+// _reactions.
+func parseReactions(status, legacy string, name func(string) string) *Reactions {
+	out := &Reactions{ByType: map[string]int64{}}
 	add := func(k string, n int64) {
 		if n > 0 {
-			by[k] += n
-			total += n
+			out.ByType[k] += n
+			out.Total += n
 		}
 	}
-	if status != "" {
-		var rs struct {
-			TotalCount  int64            `json:"totalCount"`
-			CountByType map[string]int64 `json:"countByType"`
-			List        []struct {
-				Type       int64 `json:"type"`
-				Predefined int64 `json:"PredefinedType"`
-				Cancel     any   `json:"cancel"`
-			} `json:"reactionList"`
+	type reaction struct {
+		at int64
+		Reactor
+	}
+	var list []reaction
+	one := func(mid, kind string, at any) {
+		add(kind, 1)
+		if mid != "" {
+			ms, _ := anyInt(at)
+			list = append(list, reaction{ms, Reactor{ID: mid, Name: name(mid), Type: kind}})
 		}
-		if json.Unmarshal([]byte(status), &rs) == nil {
-			for k, n := range rs.CountByType {
-				if code, err := strconv.ParseInt(k, 10, 64); err == nil {
-					add(reactionName(code), n)
-				}
+	}
+	var rs struct {
+		TotalCount  int64            `json:"totalCount"`
+		CountByType map[string]int64 `json:"countByType"`
+		List        []struct {
+			Reactor    string `json:"reactor"`
+			Type       int64  `json:"type"`
+			Predefined int64  `json:"PredefinedType"`
+			Cancel     any    `json:"cancel"`
+			CreatedAt  any    `json:"createdAt"`
+		} `json:"reactionList"`
+	}
+	if status != "" && json.Unmarshal([]byte(status), &rs) == nil {
+		for k, n := range rs.CountByType {
+			if code, err := strconv.ParseInt(k, 10, 64); err == nil {
+				add(reactionName(code), n)
 			}
-			if total == 0 {
-				for _, e := range rs.List {
-					if c, ok := e.Cancel.(bool); ok && c {
-						continue
-					}
-					if c, ok := anyInt(e.Cancel); ok && c != 0 {
-						continue
-					}
-					switch e.Type {
-					case 1:
-						add(reactionName(e.Predefined), 1)
-					case 2:
-						add("paid", 1)
-					default:
-						add("kind_"+strconv.FormatInt(e.Type, 10), 1)
-					}
+		}
+		if out.Total == 0 {
+			for _, e := range rs.List {
+				if c, ok := e.Cancel.(bool); ok && c {
+					continue
 				}
-			}
-			if rs.TotalCount > total && total > 0 {
-				total = rs.TotalCount
+				if c, ok := anyInt(e.Cancel); ok && c != 0 {
+					continue
+				}
+				kind := "kind_" + strconv.FormatInt(e.Type, 10)
+				switch e.Type {
+				case 1:
+					kind = reactionName(e.Predefined)
+				case 2:
+					kind = "paid"
+				}
+				one(e.Reactor, kind, e.CreatedAt)
 			}
 		}
 	}
-	if total == 0 && legacy != "" {
+	if out.Total == 0 && legacy != "" {
 		var rm map[string]struct {
+			From         string `json:"fromUserMid"`
+			At           any    `json:"atMillis"`
 			ReactionType struct {
 				Predefined *int64          `json:"predefinedReactionType"`
 				Paid       json.RawMessage `json:"paidReactionType"`
@@ -364,17 +392,24 @@ func parseReactions(status, legacy string) *Reactions {
 			for _, e := range rm {
 				switch {
 				case e.ReactionType.Predefined != nil:
-					add(reactionName(*e.ReactionType.Predefined), 1)
+					one(e.From, reactionName(*e.ReactionType.Predefined), e.At)
 				case len(e.ReactionType.Paid) > 0:
-					add("paid", 1)
+					one(e.From, "paid", e.At)
 				}
 			}
 		}
 	}
-	if total == 0 {
+	if len(rs.List) == 0 || out.Total > 0 {
+		out.Total = max(out.Total, rs.TotalCount)
+	}
+	if out.Total == 0 {
 		return nil
 	}
-	return &Reactions{Total: total, ByType: by}
+	slices.SortFunc(list, func(a, b reaction) int { return cmp.Or(cmp.Compare(a.at, b.at), cmp.Compare(a.ID, b.ID)) })
+	for _, e := range list {
+		out.By = append(out.By, e.Reactor)
+	}
+	return out
 }
 
 // Call kinds from ct6 metadata TYPE. A group call (G) always has RESULT INFO,

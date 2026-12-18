@@ -258,6 +258,7 @@ type ChatSummary struct {
 	Hidden        bool   `json:"hidden,omitempty"`
 	Muted         bool   `json:"muted,omitempty"`
 	Pinned        bool   `json:"pinned,omitempty"`
+	Folder        string `json:"folder,omitempty"`
 }
 
 type ContactSummary struct {
@@ -288,6 +289,8 @@ type Message struct {
 	SentAt        string        `json:"sent_at,omitempty"`
 	SentMs        int64         `json:"-"` // SentAt in Unix milliseconds
 	FromMe        bool          `json:"from_me,omitempty"`
+	ReadCount     int           `json:"read_count,omitempty"`
+	ReadAt        string        `json:"read_at,omitempty"`
 	OriginalType  string        `json:"original_type,omitempty"`
 	Event         string        `json:"event,omitempty"`
 	Targets       []Person      `json:"targets,omitempty"`
@@ -301,6 +304,9 @@ type Message struct {
 	Reactions     *Reactions    `json:"reactions,omitempty"`
 	Edited        bool          `json:"edited,omitempty"`
 	Location      *GeoLocation  `json:"location,omitempty"`
+	Sticker       *Sticker      `json:"sticker,omitempty"`
+	ContactID     string        `json:"contact_id,omitempty"`
+	Card          *Card         `json:"card,omitempty"`
 	Call          *Call         `json:"call,omitempty"`
 	LinkPreviews  []LinkPreview `json:"link_previews,omitempty"`
 	Album         *Album        `json:"album,omitempty"`
@@ -316,6 +322,21 @@ type Person struct {
 type Reactions struct {
 	Total  int64            `json:"total"`
 	ByType map[string]int64 `json:"by_type"`
+	By     []Reactor        `json:"by,omitempty"`
+}
+
+// Reactor is one person's reaction; name is omitted when unknown.
+type Reactor struct {
+	ID   string `json:"id"`
+	Name string `json:"name,omitempty"`
+	Type string `json:"type"`
+}
+
+// Sticker is the sticker sent; package is its set's name, when this PC knows it.
+type Sticker struct {
+	ID        string `json:"id"`
+	PackageID string `json:"package_id,omitempty"`
+	Package   string `json:"package,omitempty"`
 }
 
 type GeoLocation struct {

@@ -16,14 +16,21 @@ import (
 // so two in one process exclude each other as two processes do, and the system
 // releases a lock when its file closes or the process dies.
 func lockFile(path string) (func(), error) {
-	return lockFileWithFlags(path, unix.LOCK_EX)
+	return lockFileWithFlags(path, unix.LOCK_EX, lockPatience)
 }
 
 func lockFileShared(path string) (func(), error) {
-	return lockFileWithFlags(path, unix.LOCK_SH)
+	return lockFileWithFlags(path, unix.LOCK_SH, lockPatience)
 }
 
-func lockFileWithFlags(path string, how int) (func(), error) {
+// tryLockFile is lockFile without waiting. held: another has the lock, or
+// may have: the call was interrupted.
+func tryLockFile(path string) (unlock func(), held bool, err error) {
+	unlock, err = lockFileWithFlags(path, unix.LOCK_EX, 0)
+	return unlock, errors.Is(err, unix.EWOULDBLOCK) || errors.Is(err, unix.EINTR), err
+}
+
+func lockFileWithFlags(path string, how int, patience time.Duration) (func(), error) {
 	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
 		return nil, err
 	}
@@ -32,7 +39,7 @@ func lockFileWithFlags(path string, how int) (func(), error) {
 		return nil, err
 	}
 	fd := int(f.Fd())
-	deadline := time.Now().Add(lockPatience)
+	deadline := time.Now().Add(patience)
 	for {
 		err := unix.Flock(fd, how|unix.LOCK_NB)
 		if err == nil {

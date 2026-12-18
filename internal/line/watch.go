@@ -1,6 +1,7 @@
 package line
 
 import (
+	"encoding/json"
 	"fmt"
 	"time"
 
@@ -18,6 +19,9 @@ const (
 	// watchRecheck re-reads the database even if its files look unchanged.
 	watchRecheck     = 30 * time.Second
 	watchMaxFailures = 30 // passes in a row that may fail while LINE writes
+	// watchChangeWindow is how old a message may be for a change to it to be
+	// reported (WatchOptions.Changes).
+	watchChangeWindow = 24 * time.Hour
 )
 
 // WatchOptions says what Watch follows. Emit gets each new message and returns
@@ -25,9 +29,65 @@ const (
 type WatchOptions struct {
 	ChatID          string // "" follows every chat
 	IncludeOfficial bool
-	Interval        time.Duration
-	Stop            <-chan struct{}
-	Emit            func(SearchHit) bool
+	// Changes also hands over a message of the last day again when it
+	// changes (WatchHit.Change).
+	Changes  bool
+	Interval time.Duration
+	Stop     <-chan struct{}
+	Emit     func(WatchHit) bool
+}
+
+// WatchHit is a new message, or with Change one that changed: unsent, edited,
+// reacted (its reactions) or read (more people read it).
+type WatchHit struct {
+	SearchHit
+	Change string `json:"change,omitempty"`
+}
+
+// watchState is what a change to a message shows in.
+type watchState struct {
+	unsent, edited     bool
+	content, reactions string
+	reads              int
+}
+
+func stateOf(m Message) watchState {
+	s := watchState{unsent: m.Type == "unsent", edited: m.Edited, reads: m.ReadCount}
+	if m.Content != nil {
+		s.content = *m.Content
+	}
+	if m.Reactions != nil {
+		// Who reacted and how, not their names: a new nickname is no reaction.
+		r := *m.Reactions
+		r.By = make([]Reactor, len(m.Reactions.By))
+		for i, by := range m.Reactions.By {
+			r.By[i] = Reactor{ID: by.ID, Type: by.Type}
+		}
+		b, _ := json.Marshal(r)
+		s.reactions = string(b)
+	}
+	return s
+}
+
+// changesFrom lists how old became s.
+func (s watchState) changesFrom(old watchState) []string {
+	if s.unsent {
+		if old.unsent {
+			return nil
+		}
+		return []string{"unsent"}
+	}
+	var out []string
+	if s.edited && (!old.edited || s.content != old.content) {
+		out = append(out, "edited")
+	}
+	if s.reactions != old.reactions {
+		out = append(out, "reacted")
+	}
+	if s.reads > old.reads {
+		out = append(out, "read")
+	}
+	return out
 }
 
 type watcher struct {
@@ -48,6 +108,8 @@ type watcher struct {
 	// row waits. Everything behind that row waits with it, so the wait is
 	// shared: a run of sealed rows costs one grace, not one each.
 	holdStart time.Time
+	// states are the messages of the last day as last seen (Changes).
+	states map[string]watchState
 }
 
 // PrepareWatch records the current end of history. The caller closes the
@@ -81,7 +143,86 @@ func (r *Reader) newWatcher(opt WatchOptions, now time.Time) (*watcher, error) {
 		return nil, err
 	}
 	err = r.scan("SELECT _id FROM _message WHERE _createdTime>=?", func(st *sqlite3.Stmt) { w.seen[st.ColumnText(0)] = true }, w.sinceMs)
+	if err == nil && opt.Changes {
+		_, err = w.pollChanges(r, now)
+	}
 	return w, err
+}
+
+// watched reports whether the watch follows a chat.
+func (w *watcher) watched(info chatInfo) bool {
+	return info.typ != "official" || w.opt.IncludeOfficial || w.opt.ChatID != ""
+}
+
+// pollChanges hands over the messages of the last day that changed since the
+// pass before, and reports whether to go on. A read receipt covers every
+// earlier message too, so only the newest one it changed in a chat is given.
+func (w *watcher) pollChanges(r *Reader, now time.Time) (bool, error) {
+	if err := r.loadNames(); err != nil {
+		return true, err
+	}
+	first := w.states == nil
+	sql, args := "SELECT * FROM _message WHERE _createdTime >= ?", []any{now.Add(-watchChangeWindow).UnixMilli()}
+	if w.opt.ChatID != "" {
+		sql += " AND _chatId = ?"
+		args = append(args, w.opt.ChatID)
+	}
+	st, err := r.query(sql+" ORDER BY _createdTime, rowid", args...)
+	if err != nil || st == nil {
+		return true, err
+	}
+	defer st.Close()
+	idx := colIndex(st)
+	states := map[string]watchState{}
+	var hits []WatchHit
+	read := map[string]int{} // chat -> its "read" row in hits
+	for st.Step() {
+		chatID := st.ColumnText(idx["_chatId"])
+		info := r.maps.resolveChat(chatID)
+		if !w.watched(info) {
+			continue
+		}
+		m := r.readMessageRow(st, idx)
+		states[m.ID] = stateOf(m)
+		old, known := w.states[m.ID]
+		if !known {
+			continue
+		}
+		for _, c := range states[m.ID].changesFrom(old) {
+			h := WatchHit{SearchHit{ChatID: chatID, ChatName: info.name, ChatType: info.typ, Message: m}, c}
+			if i, again := read[chatID]; c == "read" && again {
+				hits[i] = h
+				continue
+			} else if c == "read" {
+				read[chatID] = len(hits)
+			}
+			hits = append(hits, h)
+		}
+	}
+	if err := stepErr(st); err != nil {
+		return true, err
+	}
+	w.states = states
+	if first {
+		return true, nil
+	}
+	for _, h := range hits {
+		if !w.opt.Emit(h) {
+			return false, nil
+		}
+	}
+	return true, nil
+}
+
+// loadNames loads what a message row is shown with.
+func (r *Reader) loadNames() error {
+	if err := r.buildMaps(); err != nil {
+		return err
+	}
+	if err := r.buildContacts(); err != nil {
+		return err
+	}
+	return r.buildOwnMids()
 }
 
 // historyID names the content of line-cli's own history, which can be replaced
@@ -156,8 +297,20 @@ func (w *watcher) loop(pass func(time.Time) (bool, error), stamp func() string) 
 	}
 }
 
-// poll hands over the rows after the cursor and reports whether to go on.
+// poll hands over what is new, then what changed, and reports whether to go on.
 func (w *watcher) poll(r *Reader, now time.Time) (bool, error) {
+	if w.opt.Changes && r.historyID() != w.history {
+		w.states = nil // another history: nothing to compare with
+	}
+	more, err := w.pollNew(r, now)
+	if err != nil || !more || !w.opt.Changes {
+		return more, err
+	}
+	return w.pollChanges(r, now)
+}
+
+// pollNew hands over the rows after the cursor and reports whether to go on.
+func (w *watcher) pollNew(r *Reader, now time.Time) (bool, error) {
 	last, err := r.lastRowID()
 	if err != nil {
 		return true, err
@@ -176,13 +329,7 @@ func (w *watcher) poll(r *Reader, now time.Time) (bool, error) {
 	if last <= w.cursor {
 		return true, nil
 	}
-	if err := r.buildMaps(); err != nil {
-		return true, err
-	}
-	if err := r.buildContacts(); err != nil {
-		return true, err
-	}
-	if err := r.buildOwnMids(); err != nil {
+	if err := r.loadNames(); err != nil {
 		return true, err
 	}
 	sql := "SELECT rowid AS _rowid, * FROM _message WHERE rowid > ? AND _createdTime >= ?"
@@ -213,7 +360,7 @@ func (w *watcher) poll(r *Reader, now time.Time) (bool, error) {
 			continue
 		}
 		info := r.maps.resolveChat(chatID)
-		if info.typ == "official" && !w.opt.IncludeOfficial && w.opt.ChatID == "" {
+		if !w.watched(info) {
 			w.cursor, w.cursorID = rowid, id
 			continue
 		}
@@ -229,7 +376,7 @@ func (w *watcher) poll(r *Reader, now time.Time) (bool, error) {
 		}
 		w.cursor, w.cursorID = rowid, id
 		w.seen[id] = true
-		if !w.opt.Emit(SearchHit{ChatID: chatID, ChatName: info.name, ChatType: info.typ, Message: m}) {
+		if !w.opt.Emit(WatchHit{SearchHit: SearchHit{ChatID: chatID, ChatName: info.name, ChatType: info.typ, Message: m}}) {
 			return false, nil
 		}
 	}

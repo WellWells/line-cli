@@ -11,6 +11,9 @@ import (
 
 func (rc *runCtx) accountFlag(*flag.FlagSet) {}
 
+// accountHint is empty: this edition has no --account.
+func accountHint(string) [2]string { return [2]string{} }
+
 func (rc *runCtx) leaveAccount() {}
 
 func (rc *runCtx) applyAccount() error { return nil }

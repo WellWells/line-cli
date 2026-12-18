@@ -32,7 +32,7 @@ func TestHelpDocumentsIDsAndPaging(t *testing.T) {
 	for _, c := range helpDoc().Commands {
 		doc[c.Name] = c
 	}
-	if u := doc["download"].Usage; !strings.Contains(u, "(<chat_id|name> | --id MSGID)") {
+	if u := doc["download"].Usage; !strings.Contains(u, "(<chat_id|name> | --id <message_id>)") {
 		t.Errorf("download usage does not show chat or --id as alternatives: %s", u)
 	}
 	if !strings.Contains(strings.Join(doc["chats"].Flags, " "), "--chat-type") {

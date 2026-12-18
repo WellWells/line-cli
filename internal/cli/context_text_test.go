@@ -164,11 +164,11 @@ func TestHelpDocumentsContext(t *testing.T) {
 		}
 	}
 	for _, s := range []string{"double quotes", "case", "full-width", "read --around"} {
-		if !strings.Contains(doc["search"].Summary, s) {
+		if !strings.Contains(doc["search"].text(), s) {
 			t.Errorf("search summary lacks %q", s)
 		}
 	}
-	if !strings.Contains(doc["read"].Summary, "sent_at, id, sender, me") {
+	if !strings.Contains(doc["read"].text(), "sent_at, id, sender, me") {
 		t.Error("read help lacks the --text columns")
 	}
 }

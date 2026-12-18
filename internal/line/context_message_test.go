@@ -138,6 +138,32 @@ func TestParseTextContentAndUndecryptable(t *testing.T) {
 	}
 }
 
+// A photo, video, voice message or file LINE could not open has no key to its
+// content; LINE keeps the sealed part of one it did open too.
+func TestParseSealedMediaIsUndecryptable(t *testing.T) {
+	for ct, kind := range map[int64]string{1: "image", 2: "video", 3: "audio", 14: "file", 15: "location"} {
+		sealed := rawMessage{From: midA, ContentType: ct, Type: 1, HasChunks: true, Meta: `{"OID":"x","FILE_SIZE":"10"}`}
+		if m := parse(sealed); m.Type != kind || !m.Undecryptable {
+			t.Errorf("sealed %s: %s", kind, mustJSON(t, m))
+		}
+		opened := sealed
+		opened.Info = `{"keyMaterial":"AAAA","fileName":"a.pdf"}`
+		opened.Location = `{"latitude":1.5,"longitude":2.5}`
+		if m := parse(opened); m.Undecryptable {
+			t.Errorf("opened %s: %s", kind, mustJSON(t, m))
+		}
+		plain := sealed
+		plain.HasChunks = false
+		if m := parse(plain); m.Undecryptable {
+			t.Errorf("%s without Letter Sealing: %s", kind, mustJSON(t, m))
+		}
+	}
+	// Other types keep nothing sealed to show.
+	if m := parse(rawMessage{From: midA, ContentType: 7, Type: 1, HasChunks: true}); m.Undecryptable {
+		t.Errorf("sticker: %s", mustJSON(t, m))
+	}
+}
+
 func TestParseSenderFallsBackToFromName(t *testing.T) {
 	const unknown = "v00000000000000000000000000000009"
 	m := parse(rawMessage{From: unknown, ContentType: 0, Type: 1, Text: "x", Info: `{"fromName":"Bot"}`})
@@ -211,13 +237,15 @@ func TestParseReactions(t *testing.T) {
 	}{
 		{`{"countByType":{"2":3,"4":1,"6":0,"9":2},"totalCount":6}`, "", &Reactions{Total: 6, ByType: map[string]int64{"nice": 3, "fun": 1, "type_9": 2}}},
 		{`{"countByType":{},"totalCount":0}`, "", nil},
-		{`{"reactionList":[{"reactor":"` + midA + `","type":1,"PredefinedType":3},{"reactor":"` + midB + `","type":2,"PredefinedType":0,"PaidType":{"productId":"x"}},{"type":1,"PredefinedType":7,"cancel":1},{"type":1,"PredefinedType":5,"cancel":0}],"totalCount":0}`, "",
-			&Reactions{Total: 3, ByType: map[string]int64{"love": 1, "paid": 1, "amazing": 1}}},
-		{"", `{"_lkp|_001":{"fromUserMid":"` + midA + `","reactionType":{"predefinedReactionType":2}},"_lkp|_002":{"reactionType":{"paidReactionType":{"productId":"x"}}}}`,
-			&Reactions{Total: 2, ByType: map[string]int64{"nice": 1, "paid": 1}}},
+		{`{"countByType":{},"totalCount":4}`, "", &Reactions{Total: 4, ByType: map[string]int64{}}},
+		{`{"reactionList":[{"reactor":"` + midB + `","type":2,"PredefinedType":0,"PaidType":{"productId":"x"},"createdAt":20},{"reactor":"` + midA + `","type":1,"PredefinedType":3,"createdAt":10},{"reactor":"` + midB + `","type":1,"PredefinedType":7,"cancel":1},{"reactor":"` + midC + `","type":1,"PredefinedType":5,"cancel":0,"createdAt":"30"}],"totalCount":0}`, "",
+			&Reactions{Total: 3, ByType: map[string]int64{"love": 1, "paid": 1, "amazing": 1},
+				By: []Reactor{{midA, "Alice", "love"}, {midB, "Bob", "paid"}, {midC, "", "amazing"}}}},
+		{"", `{"_lkp|_001":{"fromUserMid":"` + midA + `","atMillis":20,"reactionType":{"predefinedReactionType":2}},"_lkp|_002":{"fromUserMid":"` + midB + `","atMillis":10,"reactionType":{"paidReactionType":{"productId":"x"}}},"_lkp|_003":{"reactionType":{"predefinedReactionType":2}}}`,
+			&Reactions{Total: 3, ByType: map[string]int64{"nice": 2, "paid": 1}, By: []Reactor{{midB, "Bob", "paid"}, {midA, "Alice", "nice"}}}},
 		{"garbage", "", nil},
 	} {
-		got := parseReactions(c.status, c.legacy)
+		got := parseReactions(c.status, c.legacy, testNames)
 		if !reflect.DeepEqual(got, c.want) {
 			t.Errorf("%q %q: got %s", c.status, c.legacy, mustJSON(t, got))
 		}
@@ -319,6 +347,63 @@ func TestParseStickerShowsItsMessage(t *testing.T) {
 		m := parse(rawMessage{From: midA, ContentType: 7, Meta: c.meta})
 		if m.Type != "sticker" || m.Content == nil || *m.Content != c.want {
 			t.Errorf("%s: %s", c.meta, mustJSON(t, m))
+		}
+	}
+}
+
+func TestParseSticker(t *testing.T) {
+	m := parse(rawMessage{From: midA, ContentType: 7, Type: 1, Meta: `{"STKID":"11","STKPKGID":"22","STKVER":"1","STKTXT":"[Sticker]"}`})
+	if m.Sticker == nil || *m.Sticker != (Sticker{ID: "11", PackageID: "22"}) || *m.Content != StickerContent {
+		t.Errorf("sticker: %s", mustJSON(t, m))
+	}
+	if m = parse(rawMessage{From: midA, ContentType: 7, Type: 1, Meta: `{}`}); m.Sticker != nil {
+		t.Errorf("sticker without ids: %s", mustJSON(t, m))
+	}
+}
+
+func TestParseContactCard(t *testing.T) {
+	m := parse(rawMessage{From: midA, ContentType: 13, Type: 1, Meta: `{"displayName":"Carol","mid":"` + midB + `"}`})
+	if m.ContactID != midB || *m.Content != "Carol" {
+		t.Errorf("contact: %s", mustJSON(t, m))
+	}
+}
+
+func TestParseCard(t *testing.T) {
+	bubble := `{"type":"bubble","footer":{"type":"box","layout":"vertical","contents":[
+			{"type":"button","action":{"type":"uri","label":"Details","uri":"https://example.invalid/1"}},
+			{"type":"button","action":{"type":"postback","label":"Confirm","data":"secret=1"}}]},
+		"header":{"type":"text","text":"Transfer"},
+		"hero":{"type":"image","url":"https://example.invalid/pic","action":{"type":"uri","uri":"https://example.invalid/1"}},
+		"body":{"type":"box","layout":"vertical","contents":[
+			{"type":"box","layout":"horizontal","contents":[{"type":"text","text":"Amount"},{"type":"filler"},{"type":"text","text":"1,234"}]},
+			{"type":"separator"},
+			{"type":"text","contents":[{"type":"span","text":"Thank "},{"type":"span","text":"you"}]},
+			{"type":"text","text":"Help","action":{"type":"uri","uri":"line://help"}}]}}`
+	details, help := LinkPreview{URL: "https://example.invalid/1", Title: "Details"}, LinkPreview{URL: "line://help", Title: "Help"}
+	for name, c := range map[string]struct {
+		ct   int64
+		meta map[string]string
+		want *Card
+	}{
+		"bubble": {22, map[string]string{"ALT_TEXT": "A", "FLEX_JSON": bubble},
+			&Card{Text: "Transfer\nAmount 1,234\nThank you\nHelp\nConfirm", Links: []LinkPreview{details, help}}},
+		"carousel": {22, map[string]string{"FLEX_JSON": `{"type":"carousel","contents":[{"type":"bubble","body":{"type":"text","text":"One"}},{"type":"bubble","body":{"type":"text","text":"Two"}}]}`},
+			&Card{Text: "One\nTwo"}},
+		"odd values": {22, map[string]string{"FLEX_JSON": `{"type":"bubble","hero":7,"body":{"type":"box","contents":[{"type":"text","text":5},{"type":"text","text":"Left"}]}}`},
+			&Card{Text: "Left"}},
+		"nothing new": {22, map[string]string{"ALT_TEXT": "Hi", "FLEX_JSON": `{"type":"bubble","body":{"type":"text","text":" Hi "}}`}, nil},
+		"broken":      {22, map[string]string{"ALT_TEXT": "Hi", "FLEX_JSON": `{`}, nil},
+		"no card":     {22, map[string]string{"ALT_TEXT": "Hi"}, nil},
+		"rich image": {17, map[string]string{"ALT_TEXT": "Sale", "MARKUP_JSON": `{"canvas":{},"images":{},"scenes":{},"actions":{
+				"b":{"type":"web","params":{"linkUri":"https://example.invalid/2"}},
+				"a":{"type":"web","text":"Shop","params":{"linkUri":"https://example.invalid/1"}},
+				"c":{"type":"web","params":{"linkUri":""}},
+				"d":{"type":"sendMessage","text":"menu","params":{"text":"menu"}}}}`},
+			&Card{Links: []LinkPreview{{URL: "https://example.invalid/1", Title: "Shop"}, {URL: "https://example.invalid/2"}}}},
+	} {
+		m := parse(rawMessage{From: midA, ContentType: c.ct, Type: 1, Meta: mustJSON(t, c.meta)})
+		if !reflect.DeepEqual(m.Card, c.want) {
+			t.Errorf("%s: %s", name, mustJSON(t, m))
 		}
 	}
 }

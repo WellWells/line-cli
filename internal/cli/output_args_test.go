@@ -259,7 +259,7 @@ func TestHelpDocumentsOutputTrack(t *testing.T) {
 		"find-file": {"--until", "--chat-type", "--order", "local_path"},
 		"stats":     {"--by", "--include-events", "group_count", "--limit does not apply"},
 	} {
-		all := byName[name].Usage + byName[name].Summary + strings.Join(byName[name].Flags, " ") + byName[name].Output
+		all := byName[name].Usage + byName[name].text() + strings.Join(byName[name].Flags, " ") + byName[name].Output
 		for _, w := range wants {
 			if !strings.Contains(all, w) {
 				t.Errorf("%s help lacks %q", name, w)

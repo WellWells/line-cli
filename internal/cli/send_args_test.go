@@ -126,7 +126,7 @@ func TestHelpDocumentsSend(t *testing.T) {
 			send = c
 		}
 	}
-	all := send.Usage + send.Summary + strings.Join(send.Flags, " ") + send.Output
+	all := send.Usage + send.text() + strings.Join(send.Flags, " ") + send.Output
 	for _, k := range []string{
 		"--message-file", "--stdin", "--dry-run", "-y", "--allow-duplicate",
 		"server_message_id", "verified", "chat_type", "text_length", "text_sha256", "normalized",

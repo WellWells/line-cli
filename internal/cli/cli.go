@@ -426,7 +426,11 @@ func (rc *runCtx) commandHelp(name string, asJSON bool) int {
 			continue
 		}
 		if asJSON {
-			return rc.emit(cmdHelp{cmdDoc: c, GlobalFlags: doc.GlobalDocs})
+			h := cmdHelp{cmdDoc: c, GlobalFlags: doc.GlobalDocs}
+			if strings.Contains(c.Usage, "--since") || strings.Contains(c.Usage, "--until") {
+				h.TimeFormat = doc.Time
+			}
+			return rc.emit(h)
 		}
 		printCommandHelp(rc.out, userLang(), name)
 		return 0
@@ -469,7 +473,7 @@ func orDefault(v, d string) string {
 	return v
 }
 
-const boundaryRepeats = " (items in the boundary second repeat; dedupe by id, or for read without --ids by sent_at, sender and content)"
+const boundaryRepeats = " (items in the boundary second repeat; add --ids and dedupe by id)"
 
 // notePage is noteLimit for pages cut by sent_at. sent_at is second-precise, so
 // when a full page sits in one second, rerunning from that sent_at returns the

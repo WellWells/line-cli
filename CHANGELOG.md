@@ -2,6 +2,46 @@
 
 Versions follow `v1.x.y`: x for new features or other changes, y for bug fixes only.
 
+## 1.6.0 - 2026-12-18 17:14
+
+### Features
+
+- `line forward`: forward a message to another chat
+- `line send --sticker` and `line stickers`: send a sticker you own
+- `line mark-read`: mark a chat as read
+- `line announcements`: list, add and remove a chat's announcements
+- `line groups`: create or rename a group, invite people or cancel invitations
+- `line friend`: set a friend's nickname, favorite them or hide them
+- Open chats: reply to a message, mention members, write in threads, send files, react and unsend
+- Notes: search them, share one, and use those of one-to-one chats
+- `line search --mention me`: find the messages that tag you
+- `line chats --folder`: list the chats in one of your LINE for PC folders
+- `line members` lists an open chat's members, and finds one with `--query`
+- `line search` and `line members` take `--offline` to use only what is stored
+- `line watch --changes`: also report messages that were unsent, edited, reacted to or read
+- Messages show how many people read them, who reacted, sticker packages, contact ids and the text of cards
+- With line-cli's own sign-in, thread replies you have read are kept and can be searched
+
+### Changes
+
+- `line unsend --dry-run` says when a message is probably too old to take back
+- `--account` refuses an empty value, and two values that name different accounts
+- `line accounts label` refuses a label that reads as `qr`, an email address or an account id
+
+### Fixes
+
+- With line-cli's own sign-in, hidden chats stay hidden and chats deleted on another device are removed
+- Open messages whose key arrives with a later sign-in
+- Open photos and videos LINE for PC could not open
+- Photos, videos and files that could not be decrypted are marked as such
+- `line search` finds message stickers by their words
+- `line watch` in another window also shows what you send or change with line-cli
+- Albums can be created, filled and deleted again, and deleting a photo that is not in the album is refused
+- With line-cli's own sign-in, a write is not sent again when the connection drops before LINE answers
+- With line-cli's own sign-in, `line watch` no longer stops hearing of new messages after another command of the same account sends something
+- `line notes`, `line albums` and `line polls` accept `--account` after the command
+- Downloaded videos, voice messages, and HEIC and AVIF photos get the right file extension
+
 ## 1.5.0 - 2026-12-17 02:11
 
 ### Features

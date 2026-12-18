@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"sort"
 	"strconv"
+	"strings"
 
 	"github.com/ncruces/go-sqlite3"
 )
@@ -24,6 +25,7 @@ type Member struct {
 
 type MembersOptions struct {
 	ChatArg string
+	Query   string
 	Limit   int
 }
 
@@ -103,6 +105,10 @@ func (r *Reader) Members(opt MembersOptions) (*MemberList, error) {
 		out = append(out, m)
 		return &out[len(out)-1]
 	}
+	if opt.Query != "" && chat.Type != "open" {
+		return nil, &Error{Code: ErrInvalidArgument, Message: "--query requires an open chat"}
+	}
+	fetched := false // from LINE, which searched the names
 	switch chat.Type {
 	case "group":
 		found, err := r.groupMembers(chat.ChatID, add)
@@ -114,13 +120,29 @@ func (r *Reader) Members(opt MembersOptions) (*MemberList, error) {
 			addSenders(stats, add)
 		}
 	case "open", "thread":
+		offline := ""
+		if chat.Type == "open" && r.online() {
+			members, more, err := r.fetchMembers(chat.ChatID, opt.Query, saneLimit(opt.Limit, DefaultMembersLimit))
+			if err == nil {
+				for _, v := range members {
+					m := add(v.ID, v.Name)
+					m.Role, m.State, m.JoinedAt = v.Role, v.State, v.JoinedAt
+				}
+				if more {
+					res.Note = "this open chat has more members; raise --limit (max " + strconv.Itoa(MaxLimit) + ") or find one with --query"
+				}
+				fetched = true
+				break
+			}
+			offline = "could not get the members from LINE (" + err.Error() + "); "
+		}
 		found, err := r.squareMembers(chat.ChatID, chat.Type, add)
 		if err != nil {
 			return nil, err
 		}
-		res.Note = "open-chat members are the users LINE has seen in this community, including people who left (see state); not a complete member list"
+		res.Note = offline + "open-chat members are the users LINE has seen in this community, including people who left (see state); not a complete member list"
 		if !found {
-			res.Note = "no member list is stored for this open chat; listing the people who sent messages in it"
+			res.Note = offline + "no member list is stored for this open chat; listing the people who sent messages in it"
 			addSenders(stats, add)
 		}
 	case "personal", "official", "self":
@@ -133,6 +155,15 @@ func (r *Reader) Members(opt MembersOptions) (*MemberList, error) {
 	default:
 		res.Note = "no member list is stored for this chat; listing the people who sent messages in it"
 		addSenders(stats, add)
+	}
+	if opt.Query != "" && !fetched {
+		filtered := out[:0]
+		for _, m := range out {
+			if strings.Contains(strings.ToLower(m.Name), strings.ToLower(opt.Query)) {
+				filtered = append(filtered, m)
+			}
+		}
+		out = filtered
 	}
 	sortMembers(out)
 	res.Total = len(out)

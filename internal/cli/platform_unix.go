@@ -30,8 +30,8 @@ var dbNotFoundDoc = byEdition("no account line-cli signed in as itself is in use
 
 // uninstallDoc is what line uninstall removes.
 var uninstallDoc = byEdition([2]string{
-	"Delete line-cli (the program install.sh installed), its skill for AI agents, " + storeDoc + " (saved logins, send log, previews and downloads) and its key in the login keychain, then check that they are gone.",
-	"刪除 line-cli（install.sh 安裝的程式）、AI agent 的 skill、" + storeDoc + "（保存的登入、送出紀錄、預覽與下載的檔案），以及登入鑰匙圈中的金鑰，並確認都已刪除。",
+	"Delete line-cli (the program install.sh installed), its skill for AI agents, " + storeDoc + " (saved logins and passwords, chat histories and their backups, send log, previews and downloads) and its key in the login keychain, then check that they are gone. It does not sign those logins out on LINE: for that the user runs line logout first.",
+	"刪除 line-cli（install.sh 安裝的程式）、AI agent 的 skill、" + storeDoc + "（保存的登入與密碼、聊天紀錄與備份、送出紀錄、預覽與下載的檔案），以及登入鑰匙圈中的金鑰，並確認都已刪除。這不會登出 LINE 上的裝置；要登出請先執行 line logout。",
 }, [2]string{
 	"Delete line-cli (the program install.sh installed), its skill for AI agents and " + storeDoc + ", then check that they are gone.",
 	"刪除 line-cli（install.sh 安裝的程式）、AI agent 的 skill，以及 " + storeDoc + "，並確認都已刪除。",

@@ -235,7 +235,9 @@ func TestResolveChatTiers(t *testing.T) {
 func TestResolveChatIDPrefix(t *testing.T) {
 	g1, g2 := "cabcdef01"+strings.Repeat("0", 24), "cabcdef02"+strings.Repeat("0", 24)
 	cafeID, cafeName := "cafe1"+strings.Repeat("0", 28), "c9"+strings.Repeat("0", 31)
+	gone, namedLikeIt := "u"+strings.Repeat("7", 32), "c8"+strings.Repeat("0", 31)
 	r := testReader(t,
+		"INSERT INTO _groupChat VALUES ('"+namedLikeIt+"', '"+gone+"', '{}')", "INSERT INTO _chat VALUES ('"+namedLikeIt+"', 2, 50005)",
 		"INSERT INTO _groupChat VALUES ('"+g1+"', 'Alpha Team', '{}')", "INSERT INTO _chat VALUES ('"+g1+"', 2, 50001)",
 		"INSERT INTO _groupChat VALUES ('"+g2+"', 'Beta Team', '{}')", "INSERT INTO _chat VALUES ('"+g2+"', 2, 50002)",
 		"INSERT INTO _groupChat VALUES ('"+cafeID+"', 'Hikers', '{}')", "INSERT INTO _chat VALUES ('"+cafeID+"', 2, 50003)",
@@ -256,7 +258,8 @@ func TestResolveChatIDPrefix(t *testing.T) {
 		{"Cafe Lovers", false, cafeName, ""},     // an exact name comes before any prefix
 		{"cabcdef01", true, "", ErrChatNotFound}, // send takes the whole chat_id or an exact name
 		{g1, true, g1, ""},
-		{"Alpha", false, g1, ""}, // names still work
+		{"Alpha", false, g1, ""},          // names still work
+		{gone, true, "", ErrChatNotFound}, // a write's full id never picks a chat named like it
 	} {
 		got, err := r.ResolveChatInfo(c.arg, c.exact)
 		le, _ := AsError(err)

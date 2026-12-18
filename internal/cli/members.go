@@ -21,10 +21,13 @@ func (rc *runCtx) noteResolved(arg string, c line.ChatSummary) {
 
 func (rc *runCtx) members(args []string) int {
 	fs := newFlags("members")
+	query := fs.String("query", "", "")
+	offline := fs.Bool("offline", false, "")
 	limit := fs.Int("limit", 0, "")
 	if err := parseArgs(fs, args); err != nil {
 		return rc.fail(err)
 	}
+	rc.offline = *offline
 	chat := positional(fs)
 	if chat == "" {
 		return rc.fail(invalid("members requires a chat_id or name"))
@@ -34,7 +37,8 @@ func (rc *runCtx) members(args []string) int {
 	}
 	var res *line.MemberList
 	err := rc.withReader(func(r *line.Reader) (e error) {
-		res, e = r.Members(line.MembersOptions{ChatArg: chat, Limit: *limit})
+		r.UseServer(line.OnlineOptions{Enabled: !*offline})
+		res, e = r.Members(line.MembersOptions{ChatArg: chat, Limit: *limit, Query: *query})
 		return
 	})
 	if err != nil {

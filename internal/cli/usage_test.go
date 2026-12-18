@@ -125,7 +125,7 @@ func TestHumanHelpOutput(t *testing.T) {
 
 	t.Setenv("LINECLI_LANG", "zh-TW")
 	code, out = runCLI()
-	if s := string(out); code != 0 || !strings.Contains(s, "用法：line <指令> [參數]") || !strings.Contains(s, "讀取（唯讀）") {
+	if s := string(out); code != 0 || !strings.Contains(s, "用法：line <指令> [參數]") || !strings.Contains(s, "\n讀取\n") || !strings.Contains(s, "\n傳送與變更") || !strings.Contains(s, "\n記事本、投票與相簿\n") {
 		t.Errorf("zh-TW overview: rc=%d out=%.200s", code, out)
 	}
 	code, out = runCLI("help", "chats")

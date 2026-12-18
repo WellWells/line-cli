@@ -23,7 +23,7 @@ const Edition = "open"
 var errOpenBuild = errors.New("not available in this open build of line-cli: sending, reactions, unsending, media download, update checks and live server fetch (square/online) need the official prebuilt line-cli")
 
 // Follow needs the private protocol core; the open build has nothing to follow.
-func Follow(context.Context, Provider, func(string)) {}
+func Follow(context.Context, Provider, func(string), string) {}
 
 // FetchOpenChat reads a native login's open chat; the open build has none.
 func FetchOpenChat(Provider, string, func(string)) error { return nil }
@@ -96,7 +96,9 @@ func NewSession() *Session { return &Session{} }
 func UseFakeSquare(reply func(body []byte) ([]byte, error)) (restore func()) { return func() {} }
 
 // UseServer is a no-op in the open build: there is no server fetch.
-func (r *Reader) UseServer(opt OnlineOptions) {}
+func (r *Reader) UseServer(opt OnlineOptions)                              {}
+func (r *Reader) SaveThreadReplies() error                                 { return nil }
+func (r *Reader) fetchMembers(string, string, int) ([]Member, bool, error) { return nil, false, nil }
 
 // OnlineReport reports nothing in the open build.
 func (r *Reader) OnlineReport() OnlineReport { return OnlineReport{} }
@@ -182,6 +184,9 @@ func (r *Reader) Unsend(opt UnsendOptions) (*ActionPlan, error) { return nil, er
 // SendPlan mirrors the full build's shape so the CLI's output code compiles;
 // the open build never fills one (Send returns errOpenBuild).
 type SendPlan struct {
+	PackageID       string        `json:"package_id,omitempty"`
+	StickerID       string        `json:"sticker_id,omitempty"`
+	Package         string        `json:"package,omitempty"`
 	To              string        `json:"to"`
 	ToName          string        `json:"to_name"`
 	ChatType        string        `json:"chat_type"`
@@ -302,7 +307,11 @@ func (r *Reader) Download(opt DownloadOptions) ([]DownloadResult, error) { retur
 // --- group notes and albums (full build: timeline_*.go) ---
 
 // errOpenBuildTimeline is returned by every notes and albums command.
-var errOpenBuildTimeline = errors.New("not available in this open build of line-cli: group notes (記事本) and albums (相簿) live on LINE's server and need the full edition, the official prebuilt line-cli")
+var errOpenBuildTimeline = errors.New("not available in this open build of line-cli: notes (記事本) and group albums (相簿) live on LINE's server and need the full edition, the official prebuilt line-cli")
+
+func (r *Reader) ShareNote(NoteWriteOptions) (*NoteSharePlan, error) {
+	return nil, errOpenBuildTimeline
+}
 
 // UseFakeTimeline is a no-op in the open build (there is no server to fake).
 func UseFakeTimeline(baseURL string) (restore func()) { return func() {} }
@@ -362,3 +371,10 @@ func (r *Reader) DeleteAlbum(opt AlbumWriteOptions) (*TimelinePlan, error) {
 func (r *Reader) DeletePhotos(opt AlbumWriteOptions) (*TimelinePlan, error) {
 	return nil, errOpenBuildTimeline
 }
+
+func (r *Reader) onlineAnnouncements(string) ([]Announcement, error) { return nil, errOpenBuild }
+func (r *Reader) onlineStickers() ([]StickerPackage, error)          { return nil, errOpenBuild }
+func (r *Reader) ChangeAnnouncement(string, string, string, bool, func(string)) (*AnnouncementPlan, error) {
+	return nil, errOpenBuild
+}
+func (r *Reader) SendSticker(SendOptions, string) (*SendPlan, error) { return nil, errOpenBuild }

@@ -216,6 +216,9 @@ func humanText(m line.Message, l lang) string {
 	switch {
 	case m.Undecryptable:
 		s = l.pick([2]string{"[could not be decrypted]", "［無法解密］"})
+		if n, ok := msgTypeNames[m.Type]; ok {
+			s = l.pick([2]string{"[" + n[langEN] + "] " + s, "［" + n[langZhTW] + "］" + s})
+		}
 	case m.Type == "unsent" || m.Type == "call":
 	default:
 		if m.Type == "sticker" && s == line.StickerContent {
@@ -242,6 +245,12 @@ func humanText(m line.Message, l lang) string {
 	}
 	if m.Edited {
 		s += l.pick([2]string{" (edited)", "（已編輯）"})
+	}
+	switch n := strconv.Itoa(m.ReadCount); {
+	case m.ReadCount > 1:
+		s += l.pick([2]string{" (read by " + n + ")", "（" + n + " 人已讀）"})
+	case m.ReadCount == 1:
+		s += l.pick([2]string{" (read)", "（已讀）"})
 	}
 	return s
 }

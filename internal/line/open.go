@@ -12,6 +12,7 @@ import (
 type DB struct {
 	conn         *sqlite3.Conn
 	cleanup      func()
+	afterClose   func() // runs once, when the file is no longer held
 	path         string
 	master       key
 	stamp        dbStamp
@@ -33,6 +34,10 @@ func (db *DB) Close() error {
 	if db.cleanup != nil {
 		db.cleanup()
 		db.cleanup = nil
+	}
+	if f := db.afterClose; f != nil {
+		db.afterClose = nil
+		f()
 	}
 	return err
 }

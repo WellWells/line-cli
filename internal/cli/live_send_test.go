@@ -131,7 +131,7 @@ func TestLiveSendDryRun(t *testing.T) {
 
 	// Groups: --dry-run builds a Letter Sealing v2 message to the group key,
 	// or plain text (version 0) where the group does not use it. Open chats
-	// have no Letter Sealing. Threads are refused even as a dry run.
+	// have no Letter Sealing. Threads use the parent chat's member profile.
 	names := map[string]int{}
 	for _, c := range chats {
 		names[str(c, "name")]++
@@ -139,7 +139,7 @@ func TestLiveSendDryRun(t *testing.T) {
 	plainLen := len(`{"text":"` + liveProbe + `"}`)
 	wantShape := fmt.Sprint([]any{16.0, float64(plainLen + 16), 12.0, 4.0, 4.0})
 	groupOK, groupCodes, byName := 0, map[string]int{}, false
-	refused := map[string]bool{}
+
 	for _, c := range chats {
 		id, name, typ := str(c, "chat_id"), str(c, "name"), str(c, "type")
 		switch typ {
@@ -166,27 +166,16 @@ func TestLiveSendDryRun(t *testing.T) {
 					t.Errorf("group dry run by exact name: rc=%d", rc)
 				}
 			}
-		case "open":
-			if rc, m, _ := dryRun(t, "--to", id, "--message", liveProbe); rc != 0 || m["chat_type"] != "open" || m["e2ee_version"] != 0.0 || m["sent"] != false {
-				t.Errorf("open chat dry run: rc=%d error=%v e2ee_version=%v", rc, m["error"], m["e2ee_version"])
-			}
-		case "thread":
-			if refused[typ] {
+		case "open", "thread":
+			if typ == "thread" && str(c, "parent_chat_id") == "" {
 				continue
 			}
-			refused[typ] = true
-			rc, m, _ := dryRun(t, "--to", id, "--message", liveProbe)
-			cands, _ := m["candidates"].([]any)
-			var first map[string]any
-			if len(cands) > 0 {
-				first, _ = cands[0].(map[string]any)
-			}
-			if rc != 1 || m["error"] != "INVALID_ARGUMENT" || len(cands) != 1 || str(first, "chat_id") != id || str(first, "type") != typ {
-				t.Errorf("%s target: rc=%d error=%v candidates=%d", typ, rc, m["error"], len(cands))
+			if rc, m, _ := dryRun(t, "--to", id, "--message", liveProbe); rc != 0 || m["chat_type"] != typ || m["e2ee_version"] != 0.0 || m["sent"] != false {
+				t.Errorf("open chat dry run: rc=%d error=%v e2ee_version=%v", rc, m["error"], m["e2ee_version"])
 			}
 		}
 	}
-	t.Logf("group dry runs: %d built, failures by code %v; refused types %v", groupOK, groupCodes, refused)
+	t.Logf("group dry runs: %d built, failures by code %v", groupOK, groupCodes)
 	if groupOK == 0 {
 		t.Error("no group could be dry-run")
 	}

@@ -149,6 +149,10 @@ func (rc *runCtx) noteThreadsNotRead(chatID string, res line.ReadResult, h serve
 		return
 	}
 	n := fmt.Sprintf("note: the output has no replies from %d thread(s) active in this span (%d replies by LINE's count)", res.ThreadsNotRead, res.RepliesNotRead)
+	if rc.savedHistory {
+		rc.notify(fmt.Sprintf("note: up to %d thread replies may be missing from this account's saved history", res.RepliesNotRead))
+		return
+	}
 	if h == hintSaved {
 		rc.notify(n + ". Only this account's saved history is available.")
 		return
@@ -194,6 +198,10 @@ func (rc *runCtx) noteOnline(rep line.OnlineReport) {
 	}
 	if len(got) == 0 {
 		got = append(got, "nothing new")
+	}
+	if rc.savedHistory {
+		rc.notify(fmt.Sprintf("note: read %s from LINE's server in %d call(s)", strings.Join(got, " and "), rep.Calls))
+		return
 	}
 	rc.notify(fmt.Sprintf("note: read %s from LINE's server in %d call(s); search and stats do not see them", strings.Join(got, " and "), rep.Calls))
 }

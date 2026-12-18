@@ -1,6 +1,6 @@
 package cli
 
-// line notes and line albums: a group's notes (記事本) and albums (相簿),
+// line notes and line albums: chat notes (記事本) and group albums (相簿),
 // which LINE PC never stores, read from and written to LINE's server by the
 // full build (internal/line/timeline_*.go). Each command has one flag set; a
 // first argument that names a subcommand picks it, and every other flag a
@@ -12,14 +12,15 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/WellWells/line-cli/internal/line"
 )
 
-// The subcommands of notes and albums; a group named like one is given by
+// The subcommands of notes and albums; a chat named like one is given by
 // its chat_id.
 var (
-	notesSubs  = []string{"add", "comment", "edit", "delete", "download"}
+	notesSubs  = []string{"add", "comment", "edit", "delete", "download", "share"}
 	albumsSubs = []string{"add", "delete", "download"}
 )
 
@@ -33,7 +34,7 @@ func timelineSub(args []string, subs []string) (sub, chat string) {
 }
 
 // outputFlags are the global flags every subcommand takes.
-var outputFlags = map[string]bool{"text": true, "json": true, "compact": true, "jsonl": true, "ids": true, "out": true}
+var outputFlags = map[string]bool{"text": true, "json": true, "compact": true, "jsonl": true, "ids": true, "out": true, "account": true}
 
 func flagLabel(name string) string {
 	if len(name) == 1 {
@@ -62,26 +63,31 @@ type writeFlags struct {
 	dry, yes, y, allowDup *bool
 }
 
-func newWriteFlags(fs *flag.FlagSet) writeFlags {
-	return writeFlags{
-		to:       fs.String("to", "", ""),
-		dry:      fs.Bool("dry-run", false, ""),
-		yes:      fs.Bool("yes", false, ""),
-		y:        fs.Bool("y", false, ""),
-		allowDup: fs.Bool("allow-duplicate", false, ""),
+func newWriteFlags(fs *flag.FlagSet) *writeFlags {
+	w := newConfirmation(fs)
+	w.allowDup = fs.Bool("allow-duplicate", false, "")
+	w.to = fs.String("to", "", "")
+	return w
+}
+
+// newConfirmation adds --dry-run and -y alone.
+func newConfirmation(fs *flag.FlagSet) *writeFlags {
+	return &writeFlags{
+		dry: fs.Bool("dry-run", false, ""),
+		yes: fs.Bool("yes", false, ""),
+		y:   fs.Bool("y", false, ""),
 	}
 }
 
 // strictBools are the bool flags of a notes or albums command that take no value.
 var strictBools = []string{"dry-run", "yes", "y", "allow-duplicate", "stdin"}
 
-// start checks what every write needs: no positional words, --to, and (last,
-// like send) --dry-run or -y.
+// start checks that a write names its chat with --to and has no other argument.
 func (w writeFlags) start(what, rest string) error {
 	switch {
 	case rest != "":
-		return invalid(fmt.Sprintf("unexpected argument(s) %q; give the group with --to, and quote multi-word values", strings.Fields(rest)))
-	case strings.TrimSpace(*w.to) == "":
+		return invalid(fmt.Sprintf("unexpected argument(s) %q; give the chat with --to, and quote multi-word values", strings.Fields(rest)))
+	case w.to == nil || strings.TrimSpace(*w.to) == "":
 		return invalid(what + " requires --to <chat_id|exact-name>")
 	}
 	return nil
@@ -116,6 +122,8 @@ func (rc *runCtx) notes(args []string) int {
 	since := fs.String("since", "", "")
 	until := fs.String("until", "", "")
 	cursor := fs.String("cursor", "", "")
+	search := fs.String("search", "", "")
+	from := fs.String("from", "", "")
 	id := fs.String("id", "", "")
 	commentID := fs.String("comment", "", "")
 	text := fs.String("message", "", "")
@@ -129,13 +137,13 @@ func (rc *runCtx) notes(args []string) int {
 	g := givenFlags(fs)
 	switch sub {
 	case "":
-		return rc.notesRead(fs, chat, g, notesReadArgs{*limit, *comments, *since, *until, *cursor, *id})
+		return rc.notesRead(fs, chat, g, notesReadArgs{*limit, *comments, *since, *until, *cursor, *id, *search})
 	case "download":
 		if err := onlyFlags(fs, "notes download", "id"); err != nil {
 			return rc.fail(err)
 		}
 		if chat == "" {
-			return rc.fail(invalid("notes download requires a group: a chat_id or name"))
+			return rc.fail(invalid("notes download requires a chat_id or name"))
 		}
 		if err := needID("notes download", "--id", *id, "note"); err != nil {
 			return rc.fail(err)
@@ -157,6 +165,8 @@ func (rc *runCtx) notes(args []string) int {
 		allowed = append(allowed, "message", "message-file", "stdin", "allow-duplicate")
 	case "comment", "edit":
 		allowed = append(allowed, "id", "message", "message-file", "stdin", "allow-duplicate")
+	case "share":
+		allowed = append(allowed, "id", "from", "allow-duplicate")
 	case "delete":
 		allowed = append(allowed, "id", "comment")
 	}
@@ -174,6 +184,12 @@ func (rc *runCtx) notes(args []string) int {
 	}
 	verb := "delete the note"
 	switch sub {
+	case "share":
+		if strings.TrimSpace(*from) == "" {
+			return rc.fail(invalid("notes share requires --from <chat_id|exact-name>"))
+		}
+		opt.From = *from
+		verb = "share the note"
 	case "add", "comment", "edit":
 		sources := 0
 		for _, n := range []string{"message", "message-file", "stdin"} {
@@ -205,8 +221,11 @@ func (rc *runCtx) notes(args []string) int {
 		return rc.fail(err)
 	}
 	var plan *line.TimelinePlan
+	var share *line.NoteSharePlan
 	err := rc.withReader(func(r *line.Reader) (e error) {
 		switch {
+		case sub == "share":
+			share, e = r.ShareNote(opt)
 		case sub == "add":
 			plan, e = r.AddNote(opt)
 		case sub == "comment":
@@ -223,6 +242,17 @@ func (rc *runCtx) notes(args []string) int {
 	if err != nil {
 		return rc.fail(err)
 	}
+	if share != nil {
+		if !rc.text {
+			return rc.emit(share)
+		}
+		status := "DONE"
+		if share.DryRun {
+			status = "DRY-RUN (nothing done)"
+		}
+		rc.textf("%s\naction: %s\nfrom: %s (%s)\nto: %s (%s)\nnote: %s\nauthor: %s\ntext: %s\n", status, share.Action, share.FromName, share.From, share.ToName, share.To, share.PostID, share.Author, share.Text)
+		return 0
+	}
 	return rc.emitTimeline(plan)
 }
 
@@ -236,18 +266,25 @@ func needID(what, flagName, id, kind string) error {
 
 // notesReadArgs are the flags of notes <chat>.
 type notesReadArgs struct {
-	limit, comments          int
-	since, until, cursor, id string
+	limit, comments                  int
+	since, until, cursor, id, search string
 }
 
 // notesRead is notes <chat>: the list, or one note with --id.
 func (rc *runCtx) notesRead(fs *flag.FlagSet, chat string, g map[string]bool, a notesReadArgs) int {
 	limit, comments, since, until, id := a.limit, a.comments, a.since, a.until, a.id
-	if err := onlyFlags(fs, "notes <chat>", "limit", "comments", "since", "until", "cursor", "id"); err != nil {
-		return rc.fail(err)
-	}
 	if chat == "" {
-		return rc.fail(invalid("notes requires a group: a chat_id or name (or a subcommand: " + strings.Join(notesSubs, ", ") + ")"))
+		return rc.fail(invalid("notes requires a chat_id or name (or a subcommand: " + strings.Join(notesSubs, ", ") + ")"))
+	}
+	if g["search"] {
+		if utf8.RuneCountInString(strings.TrimSpace(a.search)) < line.MinNoteSearch {
+			return rc.fail(invalid(fmt.Sprintf("--search needs at least %d characters", line.MinNoteSearch)))
+		}
+		if err := onlyFlags(fs, "notes --search", "search", "limit", "comments"); err != nil {
+			return rc.fail(err)
+		}
+	} else if err := onlyFlags(fs, "notes <chat>", "limit", "comments", "since", "until", "cursor", "id"); err != nil {
+		return rc.fail(err)
 	}
 	if err := checkLimit("--limit", limit); err != nil {
 		return rc.fail(err)
@@ -289,13 +326,15 @@ func (rc *runCtx) notesRead(fs *flag.FlagSet, chat string, g map[string]bool, a 
 	}
 	var res []line.Note
 	err = rc.withReader(func(r *line.Reader) (e error) {
-		res, e = r.ListNotes(line.NotesOptions{Chat: chat, Limit: limit, Comments: comments, SinceTs: st, UntilTs: ut, Cursor: a.cursor, ShowIDs: rc.ids, Notify: rc.notify})
+		res, e = r.ListNotes(line.NotesOptions{Chat: chat, Search: a.search, Limit: limit, Comments: comments, SinceTs: st, UntilTs: ut, Cursor: a.cursor, ShowIDs: rc.ids, Notify: rc.notify})
 		return
 	})
 	if err != nil {
 		return rc.fail(err)
 	}
-	if n, lim := len(res), limitOf(limit, line.DefaultNotesLimit, line.MaxNotesLimit); n >= lim {
+	if n, lim := len(res), limitOf(limit, line.DefaultNotesLimit, line.MaxNotesLimit); a.search != "" {
+		rc.noteLimit(n, lim, fmt.Sprintf("raise --limit (max %d) or narrow --search", line.MaxNotesLimit))
+	} else if n >= lim {
 		// The list is the newest created first, so the last is the oldest.
 		oldest := res[n-1].CreatedAt
 		next := "older: rerun with --until " + oldest
@@ -578,7 +617,11 @@ func (rc *runCtx) emitTimeline(p *line.TimelinePlan) int {
 		case !p.Sent:
 			status = "NOT DONE"
 		}
-		rc.textf("%s\naction: %s\ngroup: %s (%s)\n", status, p.Action, p.ToName, p.To)
+		label := "group"
+		if p.ChatType == "personal" {
+			label = "chat"
+		}
+		rc.textf("%s\naction: %s\n%s: %s (%s)\n", status, p.Action, label, p.ToName, p.To)
 		for _, f := range [][2]string{{"note", p.PostID}, {"comment", p.CommentID}, {"album", p.AlbumID}, {"title", p.Title}, {"text", p.Text}, {"previous text", p.Previous}, {"photos", strings.Join(p.Photos, ", ")}} {
 			if f[1] != "" {
 				rc.textf("%s: %s\n", f[0], f[1])

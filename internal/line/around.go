@@ -73,7 +73,11 @@ func (r *Reader) messageAt(id string) (string, int64, error) {
 		}
 	}
 	if !found {
-		return "", 0, &Error{Code: ErrInvalidArgument, Message: "no message with id " + id + " in the local database"}
+		msg := "no message with id " + id + " in the local database"
+		if r.db.IsNative() {
+			msg += "; if it is new, run line sync first"
+		}
+		return "", 0, &Error{Code: ErrInvalidArgument, Message: msg}
 	}
 	return chatID, at, nil
 }

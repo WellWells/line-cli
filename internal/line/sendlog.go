@@ -55,6 +55,14 @@ func (e sendLogEntry) outcome() string {
 }
 
 func duplicateError(dup sendLogEntry) error {
+	switch dup.Action {
+	case "group_create":
+		return duplicateErrorFor(dup, "a group with the same name and members", "line chats")
+	case "sticker":
+		return duplicateErrorFor(dup, "the same sticker", "line read "+dup.To)
+	case "forward":
+		return duplicateErrorFor(dup, "the same message", "line read "+dup.To)
+	}
 	return duplicateErrorFor(dup, "the same text", "line read "+dup.To)
 }
 

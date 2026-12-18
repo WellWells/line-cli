@@ -42,3 +42,23 @@ func TestFileLocks(t *testing.T) {
 		t.Fatal("the exclusive lock was not taken after the shared ones were released")
 	}
 }
+
+func TestTryLockFile(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "x.lock")
+	first, _, err := tryLockFile(path)
+	if err != nil {
+		t.Fatal("a free lock was not taken:", err)
+	}
+	if _, held, err := tryLockFile(path); err == nil || !held {
+		t.Errorf("a held lock: held %v, %v", held, err)
+	}
+	first()
+	again, _, err := tryLockFile(path)
+	if err != nil {
+		t.Fatal("a released lock was not taken:", err)
+	}
+	again()
+	if _, held, err := tryLockFile(filepath.Join(path, "below-a-file")); err == nil || held {
+		t.Errorf("a lock that cannot be made: held %v, %v", held, err)
+	}
+}

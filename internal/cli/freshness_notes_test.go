@@ -160,7 +160,7 @@ func TestHelpFreshness(t *testing.T) {
 		t.Error("unread does not document --include-hidden")
 	}
 	for _, k := range []string{"boundary", "stale", "last_activity_at", "newest_stored_at", "muted", "hidden", "first_unread", "read_marker", "unread_count", "not_stored", "LINE running"} {
-		if !strings.Contains(u.Output+u.Summary, k) {
+		if !strings.Contains(u.Output+u.text(), k) {
 			t.Errorf("unread help misses %s", k)
 		}
 	}

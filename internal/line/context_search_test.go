@@ -88,10 +88,13 @@ var searchRows = []testRow{
 	{id: "p1", at: 9000, ct: 16, meta: `{"albumName":"Trip photos","postEndUrl":"line://album"}`},
 	{id: "l1", at: 10000, ct: 15, text: "Station", location: `{"address":"9 Harbor Road","latitude":1.5,"longitude":2.5}`},
 	{id: "s1", at: 11000, ct: 7, text: "", meta: `{"STKTXT":"[Sticker]"}`},
+	{id: "s2", at: 11500, ct: 7, text: "", meta: `{"STKTXT":"[Sticker]","STK_MESSAGE":"See you Friday"}`},
 	{id: "c1", at: 12000, ct: 6, text: "Ca internal size Cause: 16", meta: `{"TYPE":"A","RESULT":"NORMAL","DURATION":"1000"}`},
 	{id: "t4", at: 13000, text: "plain words without link"},
 	{id: "r1", at: 14000, ct: 18, meta: `{"LOC_KEY":"C_PN","LOC_ARGS":"` + midA + `\u001eRenamed Crew"}`},
 	{id: "r2", at: 15000, ct: 0, typ: 3, event: `{"type":18,"midList":[],"param":"Night Owls"}`},
+	{id: "x2", at: 15500, ct: 22, meta: `{"ALT_TEXT":"Notice","FLEX_JSON":"{\"type\":\"bubble\",\"body\":{\"type\":\"box\",\"layout\":\"vertical\",\"contents\":[{\"type\":\"text\",\"text\":\"Total 4,321\"}]},\"footer\":{\"type\":\"button\",\"action\":{\"type\":\"uri\",\"label\":\"Open receipt\",\"uri\":\"https://example.invalid/hidden\"}}}"}`},
+	{id: "x3", at: 15600, ct: 22, meta: `{"ALT_TEXT":"Broken","FLEX_JSON":"{"}`},
 	{id: "j1", at: 16000, ct: 0, typ: 3, event: `{"type":14,"midList":[],"displayNameMap":{"` + midA + `":"Crew member"}}`},
 }
 
@@ -108,9 +111,15 @@ func TestSearchMatchesVisibleTextOnly(t *testing.T) {
 		{"secret", []string{}},           // text of an unsent message
 		{"report", []string{"f1"}},       // file name in _contentInfo only
 		{"hello", []string{"x1"}},        // bot alt text
+		{"4,321", []string{"x2"}},        // text only inside a card
+		{"receipt", []string{"x2"}},      // a card's button
+		{"hidden", []string{}},           // the address behind it
+		{"broken", []string{"x3"}},       // a card that cannot be read keeps its alt text
 		{"headline", []string{"t3"}},     // link preview title
 		{"body", []string{"t3"}},         // link preview description
 		{"trip", []string{"p1"}},         // post title
+		{"friday", []string{"s2"}},       // the words of a message sticker
+		{"sticker", []string{}},          // the placeholder of other stickers
 		{"harbor", []string{"l1"}},       // location address
 		{"alpha gamma", []string{"t1"}},  // words are ANDed in any order
 		{"gamma alpha", []string{"t1"}},  // order does not matter
@@ -163,9 +172,9 @@ func TestSearchTypeFilters(t *testing.T) {
 		{"location", []string{"l1"}},
 		{"type_15", []string{"l1"}},
 		{"file", []string{"f1"}},
-		{"flex", []string{"x1"}},
+		{"flex", []string{"x1", "x2", "x3"}},
 		{"call", []string{"c1"}},
-		{"sticker", []string{"s1"}},
+		{"sticker", []string{"s1", "s2"}},
 		{"image", []string{}},
 	} {
 		got := hitIDs(t, r, SearchOptions{ContentType: c.typ})
@@ -328,5 +337,50 @@ func TestFindFileMatchesDecodedNamesAndSkipsUnsent(t *testing.T) {
 		if got := find(c.q, c.ext); !reflect.DeepEqual(got, c.want) {
 			t.Errorf("find %q %q = %v, want %v", c.q, c.ext, got, c.want)
 		}
+	}
+}
+
+func TestSearchMention(t *testing.T) {
+	mention := func(entries string) string {
+		return mustJSON(t, map[string]string{"MENTION": `{"MENTIONEES":[` + entries + `]}`})
+	}
+	// The test account is midB.
+	r := newTestReader(t, []testRow{
+		{id: "me", at: 1000, text: "@Bob hi", meta: mention(`{"S":"0","E":"4","M":"` + midB + `"}`)},
+		{id: "all", at: 2000, text: "@All lunch", meta: mention(`{"S":"0","E":"4","A":"1"}`)},
+		{id: "other", at: 3000, text: "@Carol hi", meta: mention(`{"S":"0","E":"6","M":"` + midC + `"}`)},
+		{id: "both", at: 4000, text: "@Bob @Carol lunch", meta: mention(`{"S":"0","E":"4","M":"` + midB + `"},{"S":"5","E":"11","M":"` + midC + `"}`)},
+		{id: "object", at: 5000, text: "@Bob", meta: `{"MENTION":{"MENTIONEES":[{"S":0,"E":4,"M":"` + midB + `"}]}}`},
+		{id: "bad", at: 6000, text: "@Bob", meta: `{"MENTION":"not json ` + midB + `"}`},
+		{id: "worse", at: 7000, text: "MENTION", meta: `MENTION`},
+		{id: "gone", at: 8000, typ: 3, attr: 1, meta: mention(`{"S":"0","E":"4","M":"` + midB + `"}`)},
+		{id: "mine", at: 9000, text: "@All from me", meta: mention(`{"S":"0","E":"4","A":"1"}`)},
+	})
+	for _, sql := range []string{
+		"UPDATE _message SET _from='" + midB + "' WHERE _id='mine'",
+		"INSERT INTO _contact (_mid, _type, _status, _displayName, _displayNameOverridden) VALUES ('" + midC + "', 0, 1, 'Carol', '')",
+	} {
+		if err := r.db.conn.Exec(sql); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, c := range []struct {
+		opt  SearchOptions
+		want []string
+	}{
+		{SearchOptions{Mention: "me"}, []string{"all", "both", "me", "object"}},
+		{SearchOptions{Mention: midB}, []string{"all", "both", "me", "object"}},
+		{SearchOptions{Mention: "all"}, []string{"all", "mine"}},
+		{SearchOptions{Mention: midC}, []string{"both", "other"}},
+		{SearchOptions{Mention: "carol"}, []string{"both", "other"}},
+		{SearchOptions{Mention: "me", Query: "lunch"}, []string{"all", "both"}},
+	} {
+		if got := hitIDs(t, r, c.opt); !reflect.DeepEqual(got, c.want) {
+			t.Errorf("%+v = %v, want %v", c.opt, got, c.want)
+		}
+	}
+	_, err := r.Search(SearchOptions{Mention: "Nobody"})
+	if le, ok := AsError(err); !ok || le.Code != ErrSenderNotFound {
+		t.Errorf("unknown name: %v", err)
 	}
 }

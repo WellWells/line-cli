@@ -3,6 +3,7 @@ package line
 import (
 	"encoding/json"
 	"errors"
+	"sort"
 	"strings"
 
 	"github.com/ncruces/go-sqlite3"
@@ -13,8 +14,10 @@ type Reader struct {
 	maps     *nameMaps
 	contacts map[string]string
 	ownMids  map[string]bool
-	roots    map[string]threadRoot // root message id -> its thread
-	srv      *server               // LINE's server, when read may use it (UseServer)
+	roots    map[string]threadRoot               // root message id -> its thread
+	packages map[string]string                   // sticker package id -> its name
+	history  map[string]map[string][]memberEvent // chat -> member -> what markReceipts reads
+	srv      *server                             // LINE's server, when read may use it (UseServer)
 }
 
 // threadRoot is the thread an open-chat message starts and LINE's count of
@@ -68,7 +71,7 @@ func (r *Reader) query(sql string, params ...any) (*sqlite3.Stmt, error) {
 var optionalTables = map[string]bool{
 	"_squarechat": true, "_squaremember": true, "_square": true, "_squarethread": true,
 	"_room": true, "_groupchat": true, "_buddydetail": true, "_chatoption": true,
-	"_channeltoken": true,
+	"_channeltoken": true, "_stickerproductnew": true, "_setting": true,
 }
 
 func classifyQueryErr(err error) error {
@@ -235,7 +238,13 @@ func (r *Reader) buildContacts() error {
 	}); err != nil {
 		return err
 	}
-	r.contacts, r.roots = c, roots
+	packages := map[string]string{}
+	if err := r.scanOpt("SELECT _id, _name FROM _stickerProductNew", func(st *sqlite3.Stmt) {
+		packages[st.ColumnText(0)] = st.ColumnText(1)
+	}); err != nil {
+		return err
+	}
+	r.contacts, r.roots, r.packages = c, roots, packages
 	return nil
 }
 
@@ -366,13 +375,27 @@ func (r *Reader) readMessageRow(st *sqlite3.Stmt, idx map[string]int) Message {
 		Created: num("_createdTime", 0), ContentType: num("_contentType", 0), Type: num("_type", 0),
 		Attribute: num("_attribute", 0), RelationType: num("_messageRelationType", -1),
 	}
-	if i, ok := idx["_chunks"]; ok && raw.Text == "" && raw.ContentType == 0 {
+	if i, ok := idx["_chunks"]; ok && raw.Text == "" && sealable[raw.ContentType] {
 		raw.HasChunks = len(st.ColumnRawText(i)) > 0
 	}
-	fromMe := raw.From != "" && r.ownMids[raw.From]
-	m := parseMessage(raw, r.senderName(raw.From), fromMe, r.knownName)
-	m.ID = text("_id")
-	r.markThreadRoot(&m)
+	m := r.message(text("_id"), raw)
+	chat := text("_chatId")
+	if IsThreadChat(chat) {
+		m.ThreadID = chat
+	} else {
+		r.markThreadRoot(&m)
+	}
+	r.markReceipts(&m, chat)
+	return m
+}
+
+// message builds the output for one message with the names this database knows.
+func (r *Reader) message(id string, raw rawMessage) Message {
+	m := parseMessage(raw, r.senderName(raw.From), raw.From != "" && r.ownMids[raw.From], r.knownName)
+	m.ID = id
+	if m.Sticker != nil {
+		m.Sticker.Package = r.packages[m.Sticker.PackageID]
+	}
 	return m
 }
 
@@ -395,6 +418,7 @@ func (r *Reader) knownName(mid string) string {
 type ChatsOptions struct {
 	Query    string
 	ChatType string
+	Folder   string
 	Limit    int
 }
 
@@ -402,6 +426,23 @@ func (r *Reader) ListChats(opt ChatsOptions) ([]ChatSummary, error) {
 	rows, err := r.loadChats()
 	if err != nil {
 		return nil, err
+	}
+	folders, err := r.folders()
+	if err != nil {
+		return nil, err
+	}
+	if opt.Folder != "" {
+		f, err := pickFolder(folders, opt.Folder)
+		if err != nil {
+			return nil, err
+		}
+		folders = []chatFolder{f}
+	}
+	folderOf := map[string]string{}
+	for _, f := range folders {
+		for _, id := range f.Chats {
+			folderOf[id] = f.Name
+		}
 	}
 	limit := saneLimit(opt.Limit, DefaultChatsLimit)
 	q := strings.ToLower(strings.TrimSpace(opt.Query))
@@ -412,6 +453,9 @@ func (r *Reader) ListChats(opt ChatsOptions) ([]ChatSummary, error) {
 			break
 		}
 		if opt.ChatType != "" && c.Type != opt.ChatType {
+			continue
+		}
+		if c.Folder = folderOf[c.ChatID]; opt.Folder != "" && c.Folder == "" {
 			continue
 		}
 		if q != "" && c.ChatID != opt.Query && !(idPrefix && strings.HasPrefix(c.ChatID, q)) &&
@@ -452,6 +496,18 @@ func (r *Reader) ResolveChatInfo(arg string, exactOnly bool) (ChatSummary, error
 		if c.ChatID == arg {
 			return c.ChatSummary, nil
 		}
+	}
+	// Native history keeps threads in _squareThread without a _chat row.
+	if parent := r.maps.thread[arg]; parent != "" {
+		return ChatSummary{ChatID: arg, Name: r.maps.resolveChat(arg).name, Type: "thread", ParentChatID: parent}, nil
+	}
+	if exactOnly && isMid(arg) {
+		// A write given a full id means that chat, never one named like it.
+		person, err := r.isPerson(arg)
+		if err != nil {
+			return ChatSummary{}, err
+		}
+		return ChatSummary{}, chatNotFound(arg, person)
 	}
 	low := strings.ToLower(arg)
 	tiers := []func(string) bool{
@@ -634,13 +690,35 @@ func (r *Reader) readStored(chat ChatSummary, opt ReadOptions) (ReadResult, erro
 		lo, hi = pageSpan(lo, hi, created[0], created[n-1], opt.SinceTs != 0)
 	}
 	threads, err := r.threadsInSpan(chat.ChatID, lo, hi)
+	if err != nil {
+		return res, err
+	}
+	replies, err := r.storedReplies(chat.ChatID, lo, hi)
+	if err != nil {
+		return res, err
+	}
+	counts := map[string]int64{}
+	if len(replies) > 0 {
+		for _, m := range replies {
+			counts[m.ThreadID]++
+		}
+		res.Messages = append(res.Messages[:len(msgs):len(msgs)], replies...)
+		sort.SliceStable(res.Messages, func(i, j int) bool { return res.Messages[i].SentMs < res.Messages[j].SentMs })
+	}
 	for _, t := range threads {
-		if t.replies > 0 {
+		if missing := t.replies - counts[t.id]; missing > 0 {
 			res.ThreadsNotRead++
-			res.RepliesNotRead += t.replies
+			res.RepliesNotRead += missing
 		}
 	}
-	return res, err
+	return res, nil
+}
+
+func (r *Reader) storedReplies(chat string, lo, hi int64) ([]Message, error) {
+	if len(r.maps.thread) == 0 {
+		return nil, nil
+	}
+	return r.readRows(`SELECT * FROM _message WHERE _chatId IN (SELECT _threadMid FROM _squareThread WHERE _chatMid=?) AND _createdTime>=? AND (?=0 OR _createdTime<=?) ORDER BY _createdTime`, chat, lo, hi, hi)
 }
 
 // pageSpan narrows a span [lo, hi] to the page --limit cut, whose first and last
@@ -696,6 +774,7 @@ type SearchOptions struct {
 	ChatType    string
 	From        string
 	ContentType string
+	Mention     string // me, all, or a person as From takes one
 	SinceTs     int64
 	UntilTs     int64
 	Limit       int
@@ -708,10 +787,21 @@ func (r *Reader) chatIdsOfType(chatType string) ([]string, error) {
 		return nil, err
 	}
 	var out []string
+	listed := map[string]bool{}
 	for _, c := range rows {
 		if c.Type == chatType {
 			out = append(out, c.ChatID)
+			listed[c.ChatID] = true
 		}
+	}
+	// Native history keeps threads in _squareThread without a _chat row.
+	if chatType == "thread" {
+		for id := range r.maps.thread {
+			if !listed[id] {
+				out = append(out, id)
+			}
+		}
+		sort.Strings(out[len(listed):])
 	}
 	return out, nil
 }
@@ -740,8 +830,8 @@ func (r *Reader) Search(opt SearchOptions) ([]SearchHit, error) {
 		if opt.ContentType == "unsent" {
 			return nil, &Error{Code: ErrInvalidArgument, Message: "unsent messages have no text to search; use --type unsent without text"}
 		}
-		if err := registerMatch(r.db.conn); err != nil {
-			return nil, &Error{Code: ErrDBUnreadable, Message: "cannot register search function: " + err.Error()}
+		if err := errors.Join(registerMatch(r.db.conn), registerCard(r.db.conn)); err != nil {
+			return nil, &Error{Code: ErrDBUnreadable, Message: "cannot register search functions: " + err.Error()}
 		}
 		where = append(where, "linecli_match("+visibleSQL+", ?)")
 		params = append(params, strings.Join(terms, "\x1f"))
@@ -764,13 +854,26 @@ func (r *Reader) Search(opt SearchOptions) ([]SearchHit, error) {
 			params = append(params, m)
 		}
 	}
+	if opt.Mention != "" {
+		clause, args, err := r.mentionFilter(opt.Mention)
+		if err != nil {
+			return nil, err
+		}
+		where = append(where, clause)
+		params = append(params, args...)
+	}
 	if opt.ChatID != "" {
 		chatID, err := r.ResolveChat(opt.ChatID, false)
 		if err != nil {
 			return nil, err
 		}
-		where = append(where, "_chatId=?")
-		params = append(params, chatID)
+		if isOpenChatID(chatID) && len(r.maps.thread) > 0 {
+			where = append(where, "(_chatId=? OR _chatId IN (SELECT _threadMid FROM _squareThread WHERE _chatMid=?))")
+			params = append(params, chatID, chatID)
+		} else {
+			where = append(where, "_chatId=?")
+			params = append(params, chatID)
+		}
 	} else if opt.ChatType != "" {
 		ids, err := r.chatIdsOfType(opt.ChatType)
 		if err != nil {
@@ -779,7 +882,11 @@ func (r *Reader) Search(opt SearchOptions) ([]SearchHit, error) {
 		if len(ids) == 0 {
 			return nil, nil
 		}
-		where = append(where, "_chatId IN ("+placeholders(len(ids))+")")
+		filter := "_chatId IN (" + placeholders(len(ids)) + ")"
+		if opt.ChatType == "open" && len(r.maps.thread) > 0 {
+			filter = "(" + filter + " OR _chatId IN (SELECT _threadMid FROM _squareThread))"
+		}
+		where = append(where, filter)
 		for _, id := range ids {
 			params = append(params, id)
 		}
@@ -816,6 +923,9 @@ func (r *Reader) Search(opt SearchOptions) ([]SearchHit, error) {
 	var out []SearchHit
 	for st.Step() {
 		chatID := st.ColumnText(cidIdx)
+		if p := r.maps.thread[chatID]; p != "" {
+			chatID = p
+		}
 		info := r.maps.resolveChat(chatID)
 		out = append(out, SearchHit{
 			ChatID: chatID, ChatName: info.name, ChatType: info.typ,
@@ -1058,4 +1168,14 @@ func (r *Reader) count(sql string, params ...any) (int64, error) {
 		n = st.ColumnInt64(0)
 	}
 	return n, stepErr(st)
+}
+
+func (r *Reader) HasStaleOpenChats() (bool, error) {
+	states, err := r.chatStates("")
+	for _, f := range states {
+		if isOpenChatID(f.ChatID) && f.LastActivity > f.NewestStored {
+			return true, nil
+		}
+	}
+	return false, err
 }

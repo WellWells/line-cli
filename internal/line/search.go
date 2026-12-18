@@ -44,19 +44,21 @@ const renamedSQL = `CASE
 END`
 
 // visibleSQL is the text search matches for a row: what read shows as content,
-// file name, link preview, post title or description, contact card name or bot
-// alt text. Metadata keys and FLEX/MARKUP JSON are never searched; a link
-// preview entry that is not an object is skipped. Unsent rows
-// show nothing; of event rows only a renamed event's new name is matched.
+// file name, link preview, post title or description, contact card name, a
+// card's alt text, text and buttons, or the words of a message sticker.
+// Metadata keys and a card's JSON itself are never searched; a link preview
+// entry that is not an object is skipped. Unsent rows show nothing; of event
+// rows only a renamed event's new name is matched.
 var visibleSQL = `CASE
  WHEN ` + sqlUnsent + ` THEN ''
  WHEN ` + sqlEvent + ` THEN coalesce(` + renamedSQL + `,'')
  WHEN _contentType=0 THEN coalesce(_text,'') || CASE WHEN json_valid(_urlPreview) THEN coalesce((SELECT group_concat(coalesce(json_extract(value,'$.title'),'') || char(10) || coalesce(json_extract(value,'$.desc'),''), char(10)) FROM json_each(_urlPreview,'$.urlPreview') WHERE type='object'),'') ELSE '' END
- WHEN _contentType IN (1,2,3,7) THEN ''
+ WHEN _contentType IN (1,2,3) THEN ''
+ WHEN _contentType=7 THEN coalesce(` + metaText("STK_MESSAGE") + `,'')
  WHEN _contentType=14 THEN coalesce(` + jsonText("_contentInfo", "fileName") + `,` + metaText("FILE_NAME", "fileName") + `,'') || char(10) || coalesce(_text,'')
  WHEN _contentType=13 THEN coalesce(` + metaText("displayName") + `,_text,'')
  WHEN _contentType=16 THEN coalesce(` + metaText("officialName", "albumName", "serviceName", "title") + `,'') || char(10) || coalesce(` + metaText("text", "desc") + `,'')
- WHEN _contentType IN (17,22) THEN coalesce(` + metaText("ALT_TEXT") + `,_text,'')
+ WHEN _contentType IN (17,22) THEN linecli_card(_contentMetadata) || char(10) || coalesce(_text,'')
  WHEN _contentType=15 THEN coalesce(_text,'') || char(10) || coalesce(` + jsonText("_location", "address") + `,'') || char(10) || coalesce(` + jsonText("_location", "title") + `,'')
  ELSE coalesce(_text,'')
 END`
@@ -69,6 +71,41 @@ const urlSQL = `_contentType=0 AND ` + sqlPlainKind + ` AND (_text LIKE '%http:/
 // type_N. link, the older name of post, is accepted too.
 func SearchTypeNames() []string {
 	return append(ContentTypeNames(), "url", "notice", "type_N")
+}
+
+// mentionSQL selects messages whose MENTION entries satisfy entry, a condition
+// on json_each's value. LINE stores MENTION as a JSON string inside the JSON.
+func mentionSQL(entry string) string {
+	return sqlPlainKind + ` AND CASE WHEN _contentMetadata LIKE '%MENTION%' AND json_valid(_contentMetadata) THEN
+	 CASE WHEN json_valid(json_extract(_contentMetadata,'$.MENTION')) THEN
+	  EXISTS (SELECT 1 FROM json_each(json_extract(_contentMetadata,'$.MENTION'),'$.MENTIONEES') WHERE type='object' AND (` + entry + `)) END END`
+}
+
+const mentionAllSQL = "CAST(json_extract(value,'$.A') AS INTEGER)=1"
+
+// mentionFilter turns a --mention value into a WHERE clause: "all" is
+// messages that tag everyone; me, by that word, id or name, is the messages of
+// others that tag me or everyone; anyone else is the messages that tag them.
+func (r *Reader) mentionFilter(who string) (string, []any, error) {
+	if who == "all" {
+		return mentionSQL(mentionAllSQL), nil, nil
+	}
+	mids, err := r.senderMids(who)
+	if err != nil {
+		return "", nil, err
+	}
+	if len(mids) == 0 {
+		return "", nil, &Error{Code: ErrSenderNotFound, Message: "this account's own id is not stored here, so line-cli cannot tell who you are; run line sync, or open LINE once"}
+	}
+	var params []any
+	for _, m := range mids {
+		params = append(params, m)
+	}
+	in := " IN (" + placeholders(len(mids)) + ")"
+	if !r.ownMids[mids[0]] {
+		return mentionSQL("json_extract(value,'$.M')" + in), params, nil
+	}
+	return mentionSQL("json_extract(value,'$.M')"+in+" OR "+mentionAllSQL) + " AND _from NOT" + in, append(params, params...), nil
 }
 
 // typeFilter turns a --type value into a WHERE clause.

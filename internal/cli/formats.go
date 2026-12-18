@@ -194,7 +194,7 @@ func formatsDoc() string {
 	return "--json explicitly selects the structured result. watch streams JSON Lines. Bare skill prints Markdown and version prints one line. " +
 		"--human prints a readable view for people instead (" + strings.Join(commandsWith(func(s formatSpec) bool { return s.human }), ", ") + "). " +
 		"--fields LIST keeps only those top-level JSON fields, in that order (" + strings.Join(commandsWith(func(s formatSpec) bool { return s.fields != nil }), ", ") + "). " +
-		"Each command's help (formats, fields) says which it takes; a format it does not take, or two that conflict, is INVALID_ARGUMENT before anything runs."
+		"Each command's help (formats, fields) says which it takes; a format flag the command does not define, or two that conflict, is INVALID_ARGUMENT before anything runs. --text on a command without a text form prints JSON."
 }
 
 // formatFlags defines the format flags of the command fs parses, bound to the
