@@ -497,6 +497,12 @@ func (rc *runCtx) read(args []string) int {
 		opt.ChatArg = resolved.ChatID
 		if *around != "" {
 			res.Messages, e = r.ReadHistory(opt)
+			if e == nil && !*offline {
+				r.UseServer(line.OnlineOptions{Enabled: true, Notify: rc.notify, Session: sess})
+				e = r.AddReactors(res.Messages, resolved.ChatID, *around)
+				rep = r.OnlineReport()
+				rep.Calls = 0 // the note for calls tells of messages read
+			}
 		} else {
 			r.UseServer(line.OnlineOptions{Enabled: !*offline, MaxThreads: *maxThreads, Notify: rc.notify, Session: sess})
 			res, e = r.ReadChat(resolved, opt)
@@ -522,6 +528,7 @@ func (rc *runCtx) read(args []string) int {
 	rc.humanChat = resolved
 	hint := rc.historyHint(hintNone)
 	if *around != "" {
+		rc.noteOnline(rep)
 		rc.noteHistory(fr, res.Messages, 0, 0, rc.historyHint(hintRead))
 		return rc.emitMessages(res.Messages, true)
 	}

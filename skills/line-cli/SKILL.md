@@ -63,7 +63,7 @@ line watch "<chat_id>" --changes --timeout 60
 Fields:
 
 - `read_count`, on the user's own messages: how many people are known to have read it. `read_at`, in a one-to-one chat: on the newest message the other person read; earlier ones were read too. Without `read_count` say "no read receipt", never "unread" or "ignored". LINE never says who in a group read it. Open chats have no read receipts.
-- `reactions.by` names who reacted; open chats give counts only. `mentions` and `mentions_all` say who was tagged. `card` has a card's `text` and `links`. `sticker` has `package_id` and `id`.
+- `reactions.by` names who reacted. Open chats give counts only, except on the message you name with `read --around <id>`, without `--offline` (never in the open build). `mentions` and `mentions_all` say who was tagged. `card` has a card's `text` and `links`. `sticker` has `package_id` and `id`.
 - `undecryptable: true`: stored without its key, not lost. Do not guess why. For `pc`, say LINE for PC itself could not open it. For a signed-in line-cli login, run `line sync --account <a> --full --messages <n>`, with `n` large enough to reach those messages, and read again. If that fails, tell the user that signing in once by QR code brings the phone's current keys, and let them decide.
 
 Transfers: search the one-to-one chat for the local word for "transfer" with `--type flex` and the date range. The amount is in `content` or `card.text`. A completed transfer card from the other person means they paid the user; one with `from_me: true` means the user paid them. Leave out requests, invitations and `forwarded` cards. Sum by currency and direction. Report cards you cannot place, and missing history, as unconfirmed.

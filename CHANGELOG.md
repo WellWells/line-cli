@@ -2,6 +2,19 @@
 
 Versions follow `v1.x.y`: x for new features or other changes, y for bug fixes only.
 
+## 1.7.0 - 2026-12-19 11:28
+
+### Features
+
+- `line read --around <id>` on an open chat message names who reacted to it
+
+### Fixes
+
+- Thread replies show the name of the person who wrote them, not an id
+- With LINE for PC, a call is tried with the next sign-in when LINE refuses an old one
+- With line-cli's own sign-in, sending and downloading files, photos and videos first tries the way LINE for PC does it
+- When LINE has ended a sign-in, reading open chats and sending files stop at once and say so
+
 ## 1.6.0 - 2026-12-18 17:14
 
 ### Features

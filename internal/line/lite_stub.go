@@ -98,6 +98,7 @@ func UseFakeSquare(reply func(body []byte) ([]byte, error)) (restore func()) { r
 // UseServer is a no-op in the open build: there is no server fetch.
 func (r *Reader) UseServer(opt OnlineOptions)                              {}
 func (r *Reader) SaveThreadReplies() error                                 { return nil }
+func (r *Reader) AddReactors([]Message, string, string) error              { return nil }
 func (r *Reader) fetchMembers(string, string, int) ([]Member, bool, error) { return nil, false, nil }
 
 // OnlineReport reports nothing in the open build.
