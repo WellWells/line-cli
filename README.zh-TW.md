@@ -16,7 +16,7 @@ Agent：我會傳這則訊息到 Family：「@媽媽 週六可以」，可以嗎
 
 ## 安裝
 
-把下面整段貼給你的 agent：
+開啟 Claude Code、Codex 或你平常用的 agent，把下面整段貼到對話框，按下送出。請勿貼到 GitHub 的 Issues。
 
 ```text
 請幫我安裝 line-cli，這是讓你使用我的 LINE 的指令工具。
@@ -27,29 +27,71 @@ Agent：我會傳這則訊息到 Family：「@媽媽 週六可以」，可以嗎
 2. 這個工作階段還找不到 line 指令，所以用完整路徑確認：
    Windows：%LOCALAPPDATA%\linecli\cmd\line.exe status
    macOS：  ~/.local/bin/line status
-3. 告訴我結果。如果被防毒軟體或防火牆擋下，不要繞過，把訊息和程式路徑告訴我。
+3. 告訴我結果。還沒登入 LINE 不算安裝失敗，我會自己登入。如果被防毒軟體或防火牆擋下，不要繞過，把訊息和程式路徑告訴我。
 4. 提醒我重新啟動你，skill 才會生效。
 ```
 
-想自己安裝的話，在 PowerShell（Windows）或「終端機」（macOS）執行同一行指令，再開一個新視窗即可。安裝時會一併裝好 line-cli 的 skill，這是教 agent 使用 line-cli 的簡短說明。
+裝好後，把 agent 關掉再重新開啟，它才會讀到剛裝好的 line-cli 使用說明（skill）。
 
-## 登入
+想自己安裝的話，把第 1 步的指令貼到 PowerShell（Windows）或「終端機」（macOS）執行，再開一個新視窗。
 
-Windows 上，如果這台電腦的 LINE 電腦版已經登入，就不用做任何事。
+## 登入你的 LINE 帳號
 
-沒有的話（macOS 一律如此），line-cli 會自己登入。登入要用到手機，請自己執行：
+用你自己的 LINE 個人帳號就可以，不用另外申請。
+
+如果你用 Windows，而且這台電腦的 LINE 電腦版已經登入，就不用再登入，直接看下一節。
+
+如果你用 Mac，或 Windows 上沒有登入 LINE 電腦版，就用手機登入。**登入後，這個帳號會從所有電腦的 LINE 登出，包括你現在用的這台。** 其他電腦上的 line-cli 也會登出，手機不受影響。
+
+1. 在 Windows 開啟 PowerShell，在 Mac 開啟「終端機」。
+2. 輸入下面的指令，按 Enter：
+
+   ```text
+   line login qr
+   ```
+
+3. 用手機的 LINE 掃描畫面上的 QR 碼。
+4. 如果畫面出現 PIN 碼，在手機的 LINE 輸入這組數字。
+
+不方便掃描的話，也可以輸入 `line login you@example.com`，把 `you@example.com` 換成你在 LINE 登記的電子郵件，再依畫面提示輸入密碼。
+
+登入失敗時，隔一段時間再試。短時間內試太多次，LINE 會暫時不讓你登入。
+
+## 先試幾個指令
+
+平常不用記指令，[請 agent 幫你做](#可以請-agent-做什麼)就好。想自己試試看的話，在 PowerShell（Windows）或「終端機」（Mac）輸入下面的指令。
+
+看未讀訊息：
 
 ```text
-line login qr
+line unread --human
 ```
 
-用手機 LINE 掃描 QR 碼。掃描前請先知道：
+看某個聊天室的訊息，把 `Family` 換成你的聊天室名稱：
 
-- 同一個 LINE 帳號同時只能在一台電腦登入。登入後，其他電腦上使用這個帳號的 LINE 電腦版或 Mac 版會被登出。
-- 登入失敗時請隔一段時間再試。LINE 會拒絕短時間內重複登入，也可能暫時封鎖你的網路。
-- 這台電腦的 LINE 電腦版用過同一個帳號時，line-cli 會沿用它的歷史，不會更動電腦版的檔案。
+```text
+line read "Family" --human
+```
+
+搜尋提到「聚餐」的訊息：
+
+```text
+line search "聚餐" --human
+```
+
+這三個指令都不會把訊息標為已讀。
+
+傳訊息前，先預覽會傳給誰、傳什麼。這一步不會真的送出：
+
+```text
+line send --to "Family" --message "週六可以" --dry-run
+```
+
+確認沒問題，把最後的 `--dry-run` 換成 `-y` 再執行一次，訊息就會送出。
 
 ## 可以請 agent 做什麼
+
+回到 agent 的對話框，直接說你要做什麼：
 
 | 你說 | agent 會 |
 |---|---|
@@ -67,9 +109,7 @@ line login qr
 | 把這幾張照片加到 Family 群組的「旅行」相簿 | 上傳照片 |
 | 小明回覆時告訴我 | 等待回覆 |
 
-傳送、變更或刪除任何東西之前，agent 都會先讓你看清楚要做什麼，等你同意才執行。
-
-skill 支援 Claude Code、Codex、Antigravity、Cursor、GitHub Copilot、Gemini CLI、OpenCode 等 agent。之後才裝的 agent，執行 `line skill install` 即可。不支援 skill 的 agent，可以先讓它執行 `line help --json`。
+line-cli 的使用說明會要求 agent 在傳送、修改或刪除之前先讓你確認，等你同意才執行。
 
 ## 安全與隱私
 
@@ -92,6 +132,8 @@ skill 支援 Claude Code、Codex、Antigravity、Cursor、GitHub Copilot、Gemin
 **防毒軟體刪除了 `line`，或顯示 Access denied。** line-cli 沒有程式碼簽章，可能被誤判。確認是從本頁的 [Releases](https://github.com/WellWells/line-cli/releases) 安裝後，還原 `%LOCALAPPDATA%\linecli\cmd\line.exe` 和 `%LOCALAPPDATA%\linecli\bin\linecli.exe`，並加入例外。公司的電腦請先詢問 IT。
 
 **被防火牆擋下。** 放行 `%LOCALAPPDATA%\linecli\bin\linecli.exe`。更新後路徑不變。
+
+**後來才裝的 agent 不會用 LINE。** 執行 `line skill install`，再重新開啟 agent。支援 Claude Code、Codex、Antigravity、Cursor、GitHub Copilot、Gemini CLI、OpenCode 等。不支援 skill 的 agent，可以先讓它執行 `line help --json`。
 
 **更新或移除。** `line update` 更新 line-cli。`line uninstall` 會移除程式、skill 和它的資料，LINE 和你的聊天紀錄不受影響。
 

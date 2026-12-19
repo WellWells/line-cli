@@ -16,7 +16,7 @@ Agent: I'll send this to Family: "@Mom Saturday works". OK?
 
 ## Install
 
-Paste this into your agent:
+Open Claude Code, Codex or your preferred agent. Paste everything below into the chat and send it. Please don't post it in a GitHub issue.
 
 ```text
 Please install line-cli, a command-line tool that lets you use my LINE.
@@ -27,29 +27,71 @@ Please install line-cli, a command-line tool that lets you use my LINE.
 2. This session cannot find the line command yet, so check it with the full path:
    Windows: %LOCALAPPDATA%\linecli\cmd\line.exe status
    macOS:   ~/.local/bin/line status
-3. Tell me the result. If antivirus software or a firewall blocks it, do not work around that: tell me the message and the program's path.
+3. Tell me whether the installation succeeded. It's OK if I'm not signed in to LINE yet; I'll sign in myself. If antivirus software or a firewall blocks it, don't bypass it. Show me the message and the program's path.
 4. Remind me to restart you, so that the skill takes effect.
 ```
 
-To install it yourself, run the same command in PowerShell (Windows) or Terminal (macOS), then open a new window. The installer also adds the line-cli skill, a short guide that teaches your agents to use it.
+Once it is installed, close your agent and open it again, so that it reads the guide to line-cli (the skill) that came with it.
 
-## Sign in
+To install it yourself, run the command from step 1 in PowerShell (Windows) or Terminal (macOS), then open a new window.
 
-On Windows, if LINE for PC is signed in on this computer, there is nothing to do.
+## Sign in to your LINE account
 
-Otherwise, and always on macOS, line-cli signs in on its own. It needs your phone, so run it yourself:
+Use your own personal LINE account. You do not need to register another one.
+
+If you use Windows and LINE for PC is signed in on this computer, you do not need to sign in again. Go on to the next section.
+
+If you use a Mac, or LINE for PC is not signed in, sign in with your phone. **This signs you out of LINE for PC and LINE for Mac on every computer, including this one.** It also signs you out of line-cli on other computers. Your phone is not affected.
+
+1. Open PowerShell on Windows, or Terminal on a Mac.
+2. Type this and press Enter:
+
+   ```text
+   line login qr
+   ```
+
+3. Scan the QR code on the screen with LINE on your phone.
+4. If a PIN appears, enter it in LINE on your phone.
+
+If you can't scan the QR code, run `line login you@example.com` with the email address registered to your LINE account, then enter your password when prompted.
+
+If it fails, wait a while before you try again. After too many tries in a short time, LINE refuses sign-ins for a while.
+
+## Try a few commands
+
+You do not need to remember commands: [your agent runs them for you](#what-you-can-ask). To try it yourself, run these commands in PowerShell on Windows or Terminal on a Mac.
+
+See your unread messages:
 
 ```text
-line login qr
+line unread --human
 ```
 
-Scan the QR code with LINE on your phone. Before you do:
+Read one chat. Put the name of your chat in place of `Family`:
 
-- LINE keeps an account signed in on one computer at a time. This signs out LINE for PC or Mac on any other computer that uses the account.
-- If it fails, wait a while before trying again. LINE refuses repeated sign-ins and may block your network for a time.
-- If LINE for PC was used with the account on this computer, line-cli takes over its history. LINE for PC's own files are not changed.
+```text
+line read "Family" --human
+```
+
+Search for messages about dinner:
+
+```text
+line search "dinner" --human
+```
+
+None of these marks a message as read.
+
+Before you send a message, preview who gets it and what it says. This step sends nothing:
+
+```text
+line send --to "Family" --message "Saturday works" --dry-run
+```
+
+If the recipient and message look right, replace `--dry-run` with `-y` and run the command again to send the message.
 
 ## What you can ask
+
+Go back to the chat with your agent and say what you want:
 
 | You say | The agent |
 |---|---|
@@ -67,9 +109,7 @@ Scan the QR code with LINE on your phone. Before you do:
 | Add these photos to the Family group's Trip album | Uploads them |
 | Tell me when Alex replies | Waits for the reply |
 
-Before anything is sent, changed or deleted, the agent shows you exactly what will happen and waits for your OK.
-
-The skill works with Claude Code, Codex, Antigravity, Cursor, GitHub Copilot, Gemini CLI, OpenCode and others. If you add an agent later, run `line skill install`. An agent without skill support can start with `line help --json`.
+The guide to line-cli tells the agent to show you what it will send, change or delete, and to wait for your OK.
 
 ## Security and privacy
 
@@ -92,6 +132,8 @@ The skill works with Claude Code, Codex, Antigravity, Cursor, GitHub Copilot, Ge
 **Antivirus software removed `line` or says Access denied.** line-cli has no code signature, so it can be flagged by mistake. If you installed it from this page's [Releases](https://github.com/WellWells/line-cli/releases), restore `%LOCALAPPDATA%\linecli\cmd\line.exe` and `%LOCALAPPDATA%\linecli\bin\linecli.exe` and add them as exceptions. On a company PC, ask your IT team first.
 
 **A firewall blocks it.** Allow `%LOCALAPPDATA%\linecli\bin\linecli.exe`. The path stays the same across updates.
+
+**An agent you added later cannot use LINE.** Run `line skill install`, then open the agent again. This works with Claude Code, Codex, Antigravity, Cursor, GitHub Copilot, Gemini CLI, OpenCode and others. An agent without skill support can start with `line help --json`.
 
 **Update or remove it.** `line update` updates line-cli. `line uninstall` removes it, its skill and its data; LINE and your chats are not affected.
 
